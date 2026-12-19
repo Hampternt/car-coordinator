@@ -1,6 +1,6 @@
 # Day cards, plan ahead, and car types
 
-**Status:** built (2026-12-19) on `day-cards-and-car-types`, as 0.19.0; awaiting the migration review and smoke load.
+**Status:** merged into `dev` (2026-12-19) as 0.19.0, for the owner to test there; not on `main`.
 
 Supersedes the October draft `manifests/2026-10-09-car-types.md` (two types,
 lift *spots*); its migration notes still apply where they are not changed here.
