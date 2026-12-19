@@ -404,8 +404,11 @@ function openDayByHand(day, crew = true) {
 function openPlanDay(day) {
   if (parseDay(day)) { setOpenDay(day); return; }
   if (planned(openDay)) return;
-  const days = [...new Set(state.routes.map((r) => r.date))];
-  if (days.length === 1) setOpenDay(days[0]);
+  // The open day has nothing: the first planned day from today on, else the
+  // last one before it.
+  const days = [...new Set(state.routes.map((r) => r.date))].sort();
+  if (!days.length) return;
+  setOpenDay(days.find((d) => d >= today()) || days[days.length - 1]);
 }
 /* The day's routes replaced by `next`, every other day's left where it is:
    the day's block goes where its first route stood, or at the end. */

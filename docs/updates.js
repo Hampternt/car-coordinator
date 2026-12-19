@@ -50,7 +50,7 @@ const UPDATES = [
     must: true,
     title: 'Plan ahead by day, and car types',
     changed: 'Cards beside the date open each day; a token marks days already planned. Cars show a type: lift truck, van, pickup or car. Lift trucks at ticked spots are listed.',
-    affects: 'Plan, Cars and Positions tabs. The printed sheet is unchanged. Share codes carry the open day only. Update every PC before planning ahead: an older copy shows every day at once.',
+    affects: 'Plan, Cars and Positions tabs. The printed sheet is unchanged. Share codes carry the open day only. Update every PC: in a shared plan an older copy only reads; on its own it shows every day at once.',
     data: 'Each route keeps its day. Every car becomes Van; Spot 1, 2 and 3 are ticked No lift trucks. An older copy loses the days, types and ticks when it next saves.',
   },
   {

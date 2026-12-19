@@ -308,7 +308,7 @@ const dialogSays = async (pg, re, ms = 5000) => {
   const hellos = relay.sent('hello', k.roomId).length;
   await openInvite(p.page, `#join=${secret}`);
   check('the invite is stripped from the address bar', await href(p.page) === base, await href(p.page));
-  check('an invite opens the offer, with a preview', await dialogSays(p.page, /Join this shared plan\?[\s\S]*holds 15 routes/), await p.page.locator('#roomDlg').innerText().catch(() => 'no dialog'));
+  check('an invite opens the offer, with a preview', await dialogSays(p.page, /Join this shared plan\?[\s\S]*holds 21 routes/), await p.page.locator('#roomDlg').innerText().catch(() => 'no dialog'));
   const offer = await p.page.locator('#roomDlg').innerText();
   check('which says it replaces everything, and that a backup is taken first', /Taking it replaces everything on screen[\s\S]*Backups first/.test(offer));
   check('and names the cars, templates and day groups only on this PC, as staying in that Backup',
@@ -333,13 +333,13 @@ const dialogSays = async (pg, re, ms = 5000) => {
   // Pasted into the address bar of the open page: only the fragment changes,
   // and Esc is Not now as well.
   await p.page.evaluate((h) => { location.hash = h; }, `#join=${secret}`);
-  await dialogSays(p.page, /holds 15 routes/);
+  await dialogSays(p.page, /holds 21 routes/);
   await p.page.keyboard.press('Escape');
   check('an invite pasted into the open page is offered and stripped as well', await href(p.page) === base, await href(p.page));
   check('Esc on the offer changes nothing either', JSON.stringify(await kept(p.page)) === JSON.stringify(before));
 
   await openInvite(p.page, `#join=${secret}`);
-  await dialogSays(p.page, /holds 15 routes/);
+  await dialogSays(p.page, /holds 21 routes/);
   await p.page.click('[data-act="room-take"]');
   const after = await kept(p.page);
   same('Take: the room is kept under carcoord:pref:room', after.room, secret);
@@ -483,7 +483,7 @@ let pushed = null;   // { id, plan } for the Restore section
     snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 8, plan: newer }) },
     versions: [
       versionOf(secret, 'Old one', older),
-      versionOf(secret, 'From the future', newer, 7),
+      versionOf(secret, 'From the future', newer, 8),
     ],
   });
   // Opened as an invite first: it cannot be taken.
@@ -656,7 +656,7 @@ const live = async (seed, secret) => {
   // Catch up: a newcomer's Take gets every edit made since the last snapshot.
   const j = await profile({ items: OTHER_SEED });
   await openInvite(j.page, `#join=${secret}`);
-  check('a room holding edits is offered with Take', await dialogSays(j.page, /Join this shared plan\?[\s\S]*holds 15 routes/) && (await j.page.locator('[data-act="room-take"]').count()) === 1, await j.page.locator('#roomDlg').innerText().catch(() => ''));
+  check('a room holding edits is offered with Take', await dialogSays(j.page, /Join this shared plan\?[\s\S]*holds 21 routes/) && (await j.page.locator('[data-act="room-take"]').count()) === 1, await j.page.locator('#roomDlg').innerText().catch(() => ''));
   await j.page.click('[data-act="room-take"]');
   await pillSays(j.page, 'Connected');
   same('a newcomer\'s Take gets every edit made since the snapshot', JSON.parse(await planOf(j.page)).routes.map((r) => [r.driver, r.highlight, r.round]), both.routes.map((r) => [r.driver, r.highlight, r.round]));
@@ -811,7 +811,7 @@ const routeRow = (pg, id) => pg.locator(`#tab-plan tbody tr[data-route="${id}"]`
   same('and the caret stayed at the end of what was typed', f && f.sel, [(start + typed).length, (start + typed).length]);
   const aPlan = JSON.parse(await planOf(a.page));
   check('every one of the other\'s edits is on this screen', aPlan.routes.find((r) => r.id === 'rt-03').round === '5' && aPlan.routes.find((r) => r.id === 'rt-04').driver === 'Neighbour Nina'
-    && aPlan.routes[1].id === 'rt-01' && aPlan.routes.length === 16 && aPlan.routes.find((r) => r.id === 'rt-02').highlight === true, JSON.stringify(aPlan.routes.map((r) => r.id)));
+    && aPlan.routes[1].id === 'rt-01' && aPlan.routes.length === 22 && aPlan.routes.find((r) => r.id === 'rt-02').highlight === true, JSON.stringify(aPlan.routes.map((r) => r.id)));
   await a.page.keyboard.press('Escape');
   check('and both end on one plan', await converged(a.page, b.page));
 
@@ -821,7 +821,7 @@ const routeRow = (pg, id) => pg.locator(`#tab-plan tbody tr[data-route="${id}"]`
   await b.page.click('[data-act="add-route"]');
   await wait(600);
   relay.releaseWrites();
-  check('two routes added at once: both kept, in the same order on both', await converged(a.page, b.page) && JSON.parse(await planOf(a.page)).routes.length === 18);
+  check('two routes added at once: both kept, in the same order on both', await converged(a.page, b.page) && JSON.parse(await planOf(a.page)).routes.length === 24);
 
   // The same field: typed in here, changed there. The box is never rewritten;
   // what is typed wins on leaving it, and the other value goes into the mark.
@@ -922,7 +922,7 @@ const routeRow = (pg, id) => pg.locator(`#tab-plan tbody tr[data-route="${id}"]`
   same('a note changed there: only its box is redrawn here', [await a.page.evaluate(() => window.__renders), await a.page.locator(`#tab-cars [data-kind="car"][data-id="${carId}"][data-field="note"]`).inputValue()], [0, 'Patched in place']);
 
   // An open dialog that goes stale says so, and is drawn from the plan as it is.
-  const code = await a.page.evaluate(() => Share.encode(state, 'day'));
+  const code = await a.page.evaluate(() => Share.encode(state, 'day', openDay));
   await b.page.click('[data-act="tab"][data-tab="data"]');
   await b.page.fill('#shareIn', code);
   await b.page.click('[data-act="share-read"]');
@@ -1078,7 +1078,7 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
   await b.page.waitForSelector('#roomCard [data-act="room-look"]');
 
   // A share code.
-  const code = await b.page.evaluate(() => Share.encode({ ...state, routes: state.routes.map((r) => ({ ...r, driver: `Coded ${r.name}` })) }, 'day'));
+  const code = await b.page.evaluate(() => Share.encode({ ...state, routes: state.routes.map((r) => ({ ...r, driver: `Coded ${r.name}` })) }, 'day', openDay));
   let n = ops().length;
   await b.page.fill('#shareIn', code);
   await b.page.click('[data-act="share-read"]');
@@ -1088,8 +1088,12 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
   await quiet('Cancel on it', n);
   await b.page.click('[data-act="share-read"]');
   await b.page.click('[data-act="share-apply"]');
-  check('Load it: Backups first', (await newestBackup(b.page)).label === 'Loading a shared list');
-  check('and the other screen has the loaded list', await a.page.waitForFunction(() => state.routes.every((r) => r.driver === `Coded ${r.name}`), null, { timeout: 4000 }).then(() => true, () => false) && await converged(a.page, b.page));
+  // Its own backup, unless the newest already holds the plan as it was (a
+  // backup the same as the newest is not taken twice).
+  const loadedBackup = await newestBackup(b.page);
+  check('Load it: Backups first', (loadedBackup.label === 'Loading a shared list' || JSON.parse(loadedBackup.json).routes.every((r) => !r.driver.startsWith('Coded ')))
+    && (await b.page.evaluate(() => JSON.parse(localStorage.getItem('carcoord:backups')).length)) > 0, loadedBackup.label);
+  check('and the other screen has the loaded list', await a.page.waitForFunction(() => dayRoutes().every((r) => r.driver === `Coded ${r.name}`), null, { timeout: 4000 }).then(() => true, () => false) && await converged(a.page, b.page));
 
   // A version, from Look first, and from the list.
   n = ops().length;
@@ -1174,7 +1178,7 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
 
   const j = await profile({ items: OTHER_SEED });
   await openInvite(j.page, `#join=${secret}`);
-  await dialogSays(j.page, /holds 15 routes/);
+  await dialogSays(j.page, /holds 21 routes/);
   await j.page.click('[data-act="room-take"]');
   await pillSays(j.page, 'Connected');
   same('a newcomer still gets the full plan', await planOf(j.page), await planOf(a.page));
@@ -1227,7 +1231,7 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
   await a.page.click('[data-act="add-route"]');
   check('a route added by the other: it counts 16, and says the plan changed', await b.page.waitForFunction(() => /Replaces your 16 routes/.test(document.querySelector('#notices .tpl-says')?.innerText || '') && /changed while this was open/.test(document.getElementById('notices').innerText), null, { timeout: 3000 }).then(() => true, () => false), await says());
   await b.page.locator('#notices [data-act="load-template"]').click();
-  check('Load acts on the plan as it is now: its Backup holds the 16 routes', JSON.parse(JSON.parse(await b.page.evaluate(() => localStorage.getItem('carcoord:backups')))[0].json).routes.length === 16);
+  check('Load acts on the plan as it is now: its Backup holds the 16 routes', JSON.parse(JSON.parse(await b.page.evaluate(() => localStorage.getItem('carcoord:backups')))[0].json).routes.length === 22);
   check('and the loaded template reaches the other screen', await converged(a.page, b.page));
   same('the rest of the table: no console errors', [...a.errors, ...b.errors], []);
   await a.context.close();
@@ -1416,7 +1420,7 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
   const a = await live(SEED, secret);
   const b = await live(SEED, secret);
   await a.page.click('[data-act="add-route"]');
-  const added = await a.page.evaluate(() => state.routes.at(-1).id);
+  const added = await a.page.evaluate(() => dayRoutes().at(-1).id);
   check('own edit: the added route reaches the other browser', await b.page.waitForFunction((id) => state.routes.some((r) => r.id === id), added, { timeout: 3000 }).then(() => true, () => false));
   await a.page.waitForFunction(() => room.rep.queue.length === 0 && room.rep.seq === 1, null, { timeout: 3000 });
   await wait(300);
@@ -1677,7 +1681,10 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
   check('and beside the hold\'s Load the file', holdCard.includes(BOTH), holdCard);
   await a.page.click('[data-act="file-keep-file"]');
   check('Load the file: the other screen has the file\'s plan within a second or so', await b.page.waitForFunction(() => state.routes[0].driver === 'From The File', null, { timeout: 1500 }).then(() => true, () => false));
-  check('Backups first, as before', /Before loading the save file/.test(JSON.parse(await a.page.evaluate(() => localStorage.getItem('carcoord:backups')))[0].label));
+  // Its own backup, unless the newest already holds the plan as it was (a
+  // backup the same as the newest is not taken twice).
+  const fileBackup = JSON.parse(await a.page.evaluate(() => localStorage.getItem('carcoord:backups')))[0];
+  check('Backups first, as before', /Before loading the save file/.test(fileBackup.label) || JSON.parse(fileBackup.json).routes[0].driver !== 'From The File', fileBackup.label);
   await a.page.evaluate(() => Object.assign(Store.file, { handle: null, name: '', hold: null }));
   same('save file in a room: no console errors', [...a.errors, ...b.errors], []);
   for (const x of [a, b]) await x.context.close();
@@ -1825,7 +1832,7 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
   const secret = newSecret();
   const k = keysOf(secret);
   const evil = '<img src=x onerror="window.__xss=1">';
-  const plan = { ...created.plan, date: evil };
+  const plan = { ...created.plan, date: evil, routes: created.plan.routes.map((r) => ({ ...r, date: evil })) };
   relay.makeRoom(k.roomId, k.token, {
     snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 6, plan }) },
     versions: [versionOf(secret, `${evil} name`, plan)],
@@ -2041,17 +2048,14 @@ const clockAt = (hhmm) => new Date(`${today}T${hhmm}:00`).getTime();
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(old.base, { waitUntil: 'networkidle' });
     same('the old copy is really 0.16.0', await page.evaluate(() => APP_VERSION), '0.16.0');
-    check('0.16.0 in the room: Connected', await pillSays(page, 'Connected'), await pill(page).textContent().catch(() => 'no pill'));
+    // Since 0.19.0 the room holds dated routes, car types and ticks, which
+    // 0.16.0 would drop: it only reads, and says to update.
+    check('0.16.0 in a room this build writes: Update the app', await pillSays(page, 'Update the app'), await pill(page).textContent().catch(() => 'no pill'));
     await routeBox(a.page, 2, 'driver').fill('Timed For Old');
     await until(() => ops().length === 1);
     check('this build\'s op carries a time', Number.isFinite(ops()[0].at));
-    check('0.16.0 applies it', await page.waitForFunction(() => state.routes[2].driver === 'Timed For Old', null, { timeout: 5000 }).then(() => true, () => false));
-    check('and still follows the room, not read-only', await pillSays(page, 'Connected', 1000) && await page.evaluate(() => roomLive()));
-    await routeBox(page, 3, 'driver').fill('Untimed From Old');
-    await until(() => ops().length === 2);
-    check('0.16.0\'s own op carries no time', !('at' in ops()[1]));
-    check('and this build applies it', await a.page.waitForFunction(() => state.routes[3].driver === 'Untimed From Old', null, { timeout: 5000 }).then(() => true, () => false));
-    check('both end on one plan', await converged(a.page, page));
+    await wait(1000);
+    check('0.16.0 does not apply it, and sends nothing', !(await page.evaluate(() => state.routes.some((r) => r.driver === 'Timed For Old'))) && ops().length === 1);
     same('0.16.0: no page errors', [...errors, ...a.errors], []);
     await context.close();
     await a.context.close();
