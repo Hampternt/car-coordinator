@@ -16,7 +16,7 @@
 // passing on the wrong code.
 import { chromium } from 'playwright';
 import { readFile, mkdtemp, rm, cp, appendFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import vm from 'node:vm';
@@ -428,13 +428,14 @@ const scenarios = {
       await now.context.close();
 
       // Once Pages has deleted a file the old index.html still names, it
-      // answers 404, and that is the only thing to complain about.
+      // answers 404, and that is the only thing to complain about. 0.18.0's
+      // index.html names no qr.js (it is fetched only for an invite).
       await rm(join(mixed, 'qr.js'), { force: true });
       const gone = await open(profile, mixed);
       await assertBuild(gone.page, 'mixed');
       check('mixed files, qr.js gone: the plan is drawn', (await gone.page.locator('#tab-plan tbody tr').count()) === routes);
       const other = gone.errors.filter((e) => !(/404/.test(e) && /qr\.js/.test(e)));
-      check('mixed files, qr.js gone: the only console error is its 404', gone.errors.length === (existsSync(join(OLD_DOCS, 'qr.js')) ? 1 : 0) && !other.length, gone.errors.join(' | '));
+      check('mixed files, qr.js gone: the only console error is its 404', gone.errors.length === (existsSync(join(OLD_DOCS, 'qr.js')) && readFileSync(join(OLD_DOCS, 'index.html'), 'utf8').includes('qr.js') ? 1 : 0) && !other.length, gone.errors.join(' | '));
       await gone.context.close();
     } finally { await rm(mixed, { recursive: true, force: true }); }
     await expectKeptAndNoted('mixed files, then all new', profile, before);
@@ -494,12 +495,14 @@ const scenarios = {
       want.schemaVersion = oldSchema;
       want.routes[0].driver = 'Changed in the old build';
       if (oldSchema < 5) for (const l of want.labels) delete l.onSheet;
-      // An older build knows no driver tags: the list goes, and its drivers
-      // come back with no tag, as the update note says.
-      delete want.driverTags;
-      // It keeps every template, the weekday ones included, and drops the mark.
-      delete want.weekdayTemplates;
-      for (const d of want.drivers) { delete d.tagId; d.labelId = ''; }
+      // A build before schema 6 knows no driver tags: the list goes, and its
+      // drivers come back with no tag, as the update note says.
+      if (oldSchema < 6) {
+        delete want.driverTags;
+        for (const d of want.drivers) { delete d.tagId; d.labelId = ''; }
+      }
+      // One without weekday templates keeps every template and drops the mark.
+      if (!OLD_HAS_WEEKDAY) delete want.weekdayTemplates;
       // Nor dated routes, car types or the No lift trucks tick (schema 7):
       // its routes lose their dates and the plan takes its own day, which with
       // none saved is its next working day.
@@ -522,7 +525,8 @@ const scenarios = {
         check(`${v} Export into an older build: the newer-version warning shows`, await warned(imp.page));
         const saved = await imp.page.evaluate(() => localStorage.getItem('carcoord:v1'));
         if (oldSchema < 5) check(`${v} Export into an older build: its saved plan has no tick anywhere`, !saved.includes('onSheet'));
-        check(`${v} Export into an older build: its saved plan has no driver tag anywhere`, !saved.includes('driverTags') && !saved.includes('tagId'));
+        if (oldSchema < 6) check(`${v} Export into an older build: its saved plan has no driver tag anywhere`, !saved.includes('driverTags') && !saved.includes('tagId'));
+        if (oldSchema < 7) check(`${v} Export into an older build: its saved plan has no car type, tick or route day`, !saved.includes('"noLift"') && !saved.includes('"type"') && JSON.parse(saved).routes.every((r) => !('date' in r)));
         check(`${v} Export into an older build: the Export file itself is unchanged`, (await readFile(exportPath, 'utf8')) === exported);
         check(`${v} Export into an older build: no console errors`, !imp.errors.length, imp.errors.join(' | '));
         await imp.context.close();

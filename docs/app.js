@@ -376,9 +376,12 @@ let openDay = (typeof Store.openDay === 'function' && Store.openDay()) || nextWo
 if (typeof Store.setOpenDay === 'function') Store.setOpenDay(openDay, false);
 // The open day's routes, in plan order: the same objects as in state.routes,
 // so a field set on one is set on the plan.
-const dayRoutes = (day = openDay) => state.routes.filter((r) => r.date === day);
+// A route with no day is on every day: only an older store.js beside this
+// app.js (a half-updated cache) leaves one, and its plan is still drawn.
+const onDay = (r, day) => !r.date || r.date === day;
+const dayRoutes = (day = openDay) => state.routes.filter((r) => onDay(r, day));
 // Whether a day has routes of its own: the token on its card.
-const planned = (day) => state.routes.some((r) => r.date === day);
+const planned = (day) => state.routes.some((r) => onDay(r, day));
 // keep: written for the next open as well; a day moved on open is not.
 function setOpenDay(day, keep = true) {
   if (!parseDay(day)) return false;
@@ -414,9 +417,9 @@ function openPlanDay(day) {
    the day's block goes where its first route stood, or at the end. */
 function putDayRoutes(next, day = openDay) {
   for (const r of next) r.date = day;
-  const others = state.routes.filter((r) => r.date !== day);
-  const first = state.routes.findIndex((r) => r.date === day);
-  const at = first < 0 ? others.length : state.routes.slice(0, first).filter((r) => r.date !== day).length;
+  const others = state.routes.filter((r) => !onDay(r, day));
+  const first = state.routes.findIndex((r) => onDay(r, day));
+  const at = first < 0 ? others.length : state.routes.slice(0, first).filter((r) => !onDay(r, day)).length;
   state.routes = [...others.slice(0, at), ...next, ...others.slice(at)];
 }
 
