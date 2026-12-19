@@ -389,11 +389,12 @@ function setOpenDay(day, keep = true) {
   if (typeof Store.setOpenDay === 'function') Store.setOpenDay(day, keep);
   return true;
 }
-/* A day opened by hand: a card, the Date box, a step, Set to tomorrow. The
-   day's crew comes in as it did when the date was the plan's (owner,
-   2026-10-01), and that is the only thing saved: who is in. `crew` false
-   for a date still being typed. */
-function openDayByHand(day, crew = true) {
+/* A day opened by hand. Only the deliberate paths, a whole date typed in the
+   Date box and Set to tomorrow, load the day's crew as they did when the date
+   was the plan's (owner, 2026-10-01), and that is the only thing saved: who
+   is in. A card or a step opens the day and writes nothing, since who is in
+   is shared and the other manager may be on another day. */
+function openDayByHand(day, crew = false) {
   if (!parseDay(day) || day === openDay) return false;
   setOpenDay(day);
   picking = null;
@@ -3235,7 +3236,10 @@ async function roomStart(secret, base = null) {
   else {
     const kept = roomBaseRead(r.keys.roomId);
     if (kept) {
-      r.rep = Sync.replica(kept.seq, kept.plan);
+      // A base kept by an older build is moved over as the plan was, so the
+      // move's defaults (route days, Van, the ticks) are not taken for edits.
+      const base = (Number(kept.plan.schemaVersion) || 0) < Store.SCHEMA ? Store.migrate(kept.plan, defaults).state : kept.plan;
+      r.rep = Sync.replica(kept.seq, base);
       r.times = new Map(kept.times);
       r.timesKept = new Map(kept.times);
       if (kept.review) roomReviewBack(r, kept.review);
@@ -3703,9 +3707,12 @@ function datedPlan(plan) {
   if (!plan || typeof plan !== 'object' || !Array.isArray(plan.routes)) return plan;
   const undated = plan.routes.some((r) => r && typeof r === 'object' && !parseDay(r.date));
   if (!undated && !('date' in plan)) return plan;
+  // Stamped from the plan's own date only, never this browser's open day, so
+  // two PCs on different days stamp the same routes alike. With no real date
+  // they stay undated, which counts as every day.
   const { date, ...rest } = plan;
-  const day = parseDay(date) ? date : openDay;
-  return { ...rest, routes: plan.routes.map((r) => (r && typeof r === 'object' && !parseDay(r.date) ? { ...r, date: day } : r)) };
+  if (!parseDay(date)) return rest;
+  return { ...rest, routes: plan.routes.map((r) => (r && typeof r === 'object' && !parseDay(r.date) ? { ...r, date } : r)) };
 }
 // Put `next` on screen in place: `state` stays the same object (dateMove and
 // the rest hold it), and only the parts that changed are replaced, with copies
@@ -4461,7 +4468,8 @@ function previewHtml(plan, verb) {
   const n = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
   const dated = days.length > 1 ? `has plans for <b>${days.length} days</b>, ${esc(dmyOf(days[0]))} to ${esc(dmyOf(days[days.length - 1]))},`
     : `is dated <b>${days.length ? esc(dmyOf(days[0])) : 'no date'}</b>`;
-  const groups = [['Cars', p.onlyHere.cars], ['Positions', p.onlyHere.positions], ['Labels', p.onlyHere.labels], ['Drivers', p.onlyHere.drivers], ['Day groups', p.onlyHere.crews], ['Templates', p.onlyHere.templates]]
+  const groups = [['Cars', p.onlyHere.cars], ['Positions', p.onlyHere.positions], ['Labels', p.onlyHere.labels], ['Drivers', p.onlyHere.drivers], ['Day groups', p.onlyHere.crews], ['Templates', p.onlyHere.templates],
+    ['Planned days', (p.onlyHere.days || []).filter((x) => parseDay(x)).map(dmyOf)]]
     .filter(([, names]) => names.length);
   return `<p>It ${dated} and holds <b>${n(p.routes, 'route')}</b>, ${n(p.cars, 'car')}, ${n(p.drivers, 'driver')} and ${n(p.templates, 'template')}.</p>
     <p class="status warn-status"><b>${verb} replaces everything on screen: the day plan and the setup.</b> Your own plan goes into Backups first, so you can get it back.</p>
@@ -5297,11 +5305,11 @@ document.addEventListener('click', (e) => {
       return;
     // A card in the day strip: that day, opened as a typed date opens it.
     case 'open-day':
-      if (openDayByHand(b.dataset.day)) dropKeep();
+      if (openDayByHand(b.dataset.day, false)) dropKeep();
       if (e.detail === 0) refocus = `#dayStrip [data-day="${CSS.escape(b.dataset.day)}"]`;
       break;
     case 'strip-step':
-      if (openDayByHand(stepDate(openDay, 'day', Number(b.dataset.by) || 0))) dropKeep();
+      if (openDayByHand(stepDate(openDay, 'day', Number(b.dataset.by) || 0), false)) dropKeep();
       if (e.detail === 0) refocus = `#dayStrip [data-act="strip-step"][data-by="${Number(b.dataset.by) < 0 ? -1 : 1}"]`;
       break;
     // A day with nothing planned, started: from its template, from another
@@ -5322,7 +5330,7 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'set-tomorrow': {
-      openDayByHand(nextWorkingDay());
+      openDayByHand(nextWorkingDay(), true);
       dropKeep();
       if (e.detail === 0) refocus = '#date';
       break;

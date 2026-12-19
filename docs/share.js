@@ -144,7 +144,13 @@ const Share = (() => {
      smuggle CSS onto someone else's screen. The same shapes store.js checks
      when it reads saved data, for the same reason. */
   const COLOUR = /^#[0-9a-f]{6}$/i;
-  const DATE = /^\d{4}-\d{2}-\d{2}$/;
+  // A day the calendar has, as Store.isDay reads it: 2026-02-30 is not one.
+  const isDay = (v) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof v === 'string' ? v : '');
+    if (!m) return false;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+    return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
+  };
   const TYPES = ['lift', 'van', 'pickup', 'car'];
   const type = (v) => (TYPES.includes(v) ? v : 'van');
   const str = (v) => (typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v));
@@ -242,7 +248,7 @@ const Share = (() => {
     // A date that is not a date would print as "//" across the top of the
     // sheet, so the day on screen is taken instead. The code's routes replace
     // that day's, and every other day's stay as they are.
-    const day = DATE.test(str(share.d)) ? share.d : opts.day;
+    const day = isDay(share.d) ? share.d : opts.day;
     const incoming = share.r.map(([name, driver, rawReg, rawPos, flags, round]) => {
       const reg = str(rawReg);
       const pos = str(rawPos);

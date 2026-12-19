@@ -528,7 +528,7 @@ await block('joinPreview', () => {
     drivers: [{ name: 'Anders' }, { name: 'Testa Testesen' }],
     driverGroups: [{ name: 'Night crew' }, { name: 'monday crew' }],
     templates: [{ name: 'Holiday rota' }, { name: 'Saturday' }],
-    routes: [{}, {}],
+    routes: [{ date: '2026-10-12' }, { date: '2026-10-09' }, { date: '2026-10-12' }],
   };
   const shared = {
     date: '2026-10-09',
@@ -543,8 +543,9 @@ await block('joinPreview', () => {
   const p = Sync.joinPreview(local, shared);
   same('it counts what the shared plan holds', [p.date, p.routes, p.cars, p.drivers, p.templates], ['2026-10-09', 3, 3, 1, 2]);
   same('and names what is only here, matched as a person reads it, once each', p.onlyHere, {
-    cars: ['zz 90001'], positions: ['Back yard'], labels: [], drivers: ['Testa Testesen'], crews: ['Night crew'], templates: ['Holiday rota'],
+    cars: ['zz 90001'], positions: ['Back yard'], labels: [], drivers: ['Testa Testesen'], crews: ['Night crew'], templates: ['Holiday rota'], days: ['2026-10-12'],
   });
+  same('the shared plan\'s days: its routes\' own, else its date', p.days, ['2026-10-09']);
   same('a plan with lists missing is read as empty, not a throw', Sync.joinPreview({}, null).onlyHere.cars, []);
 });
 

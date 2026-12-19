@@ -313,6 +313,7 @@ const dialogSays = async (pg, re, ms = 5000) => {
   check('which says it replaces everything, and that a backup is taken first', /Taking it replaces everything on screen[\s\S]*Backups first/.test(offer));
   check('and names the cars, templates and day groups only on this PC, as staying in that Backup',
     /kept in that Backup/.test(offer) && /Cars: ZZ 90001, ZZ 90002/.test(offer) && /Templates: Holiday rota/.test(offer) && /Day groups: Night crew/.test(offer) && /Positions: Back yard/.test(offer), offer);
+  check('and the days only this PC has planned', /Planned days: 09\/10\/2099/.test(offer), offer);
   check('but not what the shared plan has too', !/EL 41027/.test(offer) && !/Templates:[^\n]*Saturday/.test(offer));
   check('opening the offer said hello to the room, once', relay.sent('hello', k.roomId).length === hellos + 1);
   check('nothing is kept before the answer', (await kept(p.page)).room === null && (await pill(p.page).count()) === 0);
@@ -695,9 +696,46 @@ const live = async (seed, secret) => {
   const both = JSON.parse(await planOf(a.page));
   check('each on its own day', both.routes.find((r) => r.date === '2099-12-23').driver === 'Wednesday Wenche' && both.routes.find((r) => r.date === '2099-12-21').driver === 'Monday Mona');
   check('and neither PC was moved to the other\'s day', (await day(a.page)) === '2099-12-23' && (await day(b.page)) === '2099-12-21');
+  // Opening a day by its card or a step writes nothing, so who is in stays
+  // as it was on both PCs.
+  await converged(a.page, b.page);
+  const crew = (pg) => pg.evaluate(() => state.drivers.map((d) => `${d.name}:${d.available}`).join());
+  const crewB = await crew(b.page);
+  const opsBefore = ops().length;
+  await a.page.click('#dayStrip [data-day="2099-12-22"]');
+  await a.page.click('#dayStrip [data-act="strip-step"][data-by="1"]');
+  await wait(1200);
+  check('a card or a step on one PC leaves the other\'s crew as it was, and sends nothing', (await crew(b.page)) === crewB && ops().length === opsBefore && (await day(a.page)) === '2099-12-23', `${ops().length - opsBefore} ops`);
   check('no op carries an open day or a plan-wide date', ops().every((o) => o.changes.every((c) => !(c.kind === 'meta' && c.field === 'date'))), JSON.stringify(ops().map((o) => o.changes.map((c) => `${c.op}:${c.kind}:${c.field || ''}`))));
   same('dated plans: no console errors', [...a.errors, ...b.errors], []);
   for (const x of [a, b]) await x.context.close();
+}
+
+// A base kept by 0.18.0 (schema 6), meeting a room the other PC has already
+// written to at schema 7: the move's defaults are not edits, so nothing is
+// sent and the other's lift truck stays one.
+{
+  const v6 = JSON.parse(JSON.stringify(created.plan));
+  v6.schemaVersion = 6;
+  v6.date = '2099-12-21';
+  v6.routes = v6.routes.filter((r) => r.date === '2099-12-21').map(({ date, ...r }) => r);
+  v6.cars = v6.cars.map(({ type, ...c }) => c);
+  v6.positions = v6.positions.map(({ noLift, ...x }) => x);
+  const secret = newSecret();
+  const k = keysOf(secret);
+  relay.makeRoom(k.roomId, k.token, {
+    seq: 1,
+    snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 6, plan: v6 }) },
+    ops: [{ seq: 1, body: seal(secret, 'op', { schema: 7, oid: 'b'.repeat(16), changes: [{ op: 'set', kind: 'car', id: 'car-01', field: 'type', value: 'lift', was: 'van' }] }) }],
+  });
+  const ops = () => (relay.rooms.get(k.roomId).ops || []).map((o) => ({ seq: o.seq, ...unseal(secret, 'op', o.body) }));
+  const a = await live({ ...SEED, 'carcoord:v1': JSON.stringify(v6), 'carcoord:roomBase': JSON.stringify({ room: k.roomId, seq: 0, plan: v6, holds: [], times: [] }) }, secret);
+  await wait(1200);
+  check('an old base: the update\'s defaults are not sent as edits', ops().length === 1, JSON.stringify(ops().slice(1).map((o) => o.changes.map((c) => `${c.op}:${c.kind}:${c.field || ''}`))));
+  check('the other PC\'s lift truck stays one', await a.page.evaluate(() => state.cars.find((c) => c.id === 'car-01').type) === 'lift');
+  check('and nothing is flagged as changed by both', await a.page.evaluate(() => !room || !room.flags.length) && await a.page.evaluate(() => !room.review));
+  same('old base: no console errors', a.errors, []);
+  await a.context.close();
 }
 
 // Offline and reload: the room's plan as confirmed is kept beside the plan,

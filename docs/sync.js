@@ -493,7 +493,8 @@ const Sync = (() => {
   //   in the Backup taken first. Matched the way share.js matches, on what a
   //   person reads (a registration, a name), case and spaces aside, because
   //   ids are random per PC. onlyHere lists, by their names as written here:
-  //   cars, positions, labels, drivers, crews (day groups) and templates.
+  //   cars, positions, labels, drivers, crews (day groups) and templates;
+  //   and days: the days `local` has routes on that the other has none on.
   const fold = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().toUpperCase();
   function joinPreview(local, shared) {
     const list = (s, k) => (s && Array.isArray(s[k]) ? s[k] : []);
@@ -506,11 +507,13 @@ const Sync = (() => {
       }
       return out;
     };
+    // The days a plan has routes on, oldest first: each route's own date, or
+    // the plan-wide one of a plan from before routes carried dates.
+    const daysOf = (s) => [...new Set(list(s, 'routes').map((r) => (r && typeof r.date === 'string' ? r.date : s && typeof s.date === 'string' ? s.date : '')).filter(Boolean))].sort();
+    const days = daysOf(shared);
     return {
       date: shared && typeof shared.date === 'string' ? shared.date : '',
-      // The days it has plans for, oldest first: each route's own date, or the
-      // plan-wide one of a plan from before routes carried dates.
-      days: [...new Set(list(shared, 'routes').map((r) => (r && typeof r.date === 'string' ? r.date : shared && typeof shared.date === 'string' ? shared.date : '')).filter(Boolean))].sort(),
+      days,
       routes: list(shared, 'routes').length,
       cars: list(shared, 'cars').length,
       drivers: list(shared, 'drivers').length,
@@ -522,6 +525,7 @@ const Sync = (() => {
         drivers: only('drivers', 'name'),
         crews: only('driverGroups', 'name'),
         templates: only('templates', 'name'),
+        days: daysOf(local).filter((d) => !days.includes(d)),
       },
     };
   }
