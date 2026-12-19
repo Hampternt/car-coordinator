@@ -78,7 +78,9 @@ const deadPort = async () => {
 };
 
 // Made-up plans: dev-data.json is the repo's invented fleet.
-const DEV = await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8');
+// Its days moved to the same weekdays in 2099: a passed day would open the
+// next working day, with nothing on it.
+const DEV = (await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8')).replaceAll('2026-12-21', '2099-12-21').replaceAll('2026-12-22', '2099-12-22');
 const ROUTED = 'ws://127.0.0.1:9';   // the fake relay's address; nothing listens there
 const relay = fakeRelay();
 
@@ -287,7 +289,7 @@ let created = null;   // { secret, plan }: the room the next sections join
 // ---------------------------------------------------------------------------
 // Join: the other PC opens the invite. The fragment goes at once; Not now
 // changes nothing; Take backs this plan up and puts the room's in its place.
-const OTHER = await readFile(new URL('./fixtures/shared-plan-other-pc.json', import.meta.url), 'utf8');
+const OTHER = (await readFile(new URL('./fixtures/shared-plan-other-pc.json', import.meta.url), 'utf8')).replaceAll('2026-10-09', '2099-10-09');
 const OTHER_SEED = { 'carcoord:v1': OTHER, 'carcoord:pref:seenUpdate': VERSION, 'carcoord:pref:infoHint': 'done', 'carcoord:pref:relay': ROUTED };
 const kept = (pg) => pg.evaluate(() => ({ plan: localStorage.getItem('carcoord:v1'), backups: localStorage.getItem('carcoord:backups'), room: localStorage.getItem('carcoord:pref:room') }));
 // An invite opened the way a link is: a fresh load of the page.

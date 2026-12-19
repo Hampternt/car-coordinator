@@ -167,7 +167,7 @@ function dateTyping() {
   // (review, 2026-10-01). Leaving the box puts the plan's day back.
   return box && document.activeElement === box && !typedDay(box.value) ? box.value : null;
 }
-const dateBoxText = () => dateTyping() ?? dmyOf(state.date);
+const dateBoxText = () => dateTyping() ?? dmyOf(openDay);
 /* A day or a month on from a date: a month on keeps the day of the month, or
    the month's last where it has fewer (31/01 to 28/02). From a date that is
    not a real day, the steps start at today. */
@@ -185,7 +185,7 @@ function stepDate(s, unit, by) {
 function openDatePicker() {
   const p = document.getElementById('datePick');
   if (!p) return;
-  p.value = parseDay(state.date) ? state.date : '';
+  p.value = parseDay(openDay) ? openDay : '';
   try { p.showPicker(); } catch (err) { /* no picker here: the box still types */ }
 }
 // A date put in the box by a button goes in as if typed, so it takes exactly
@@ -198,14 +198,14 @@ function putDate(day) {
 }
 
 // The weekday of the plan's own date, 0 for Sunday, or -1 when it is not a day.
-const planWeekday = () => parseDay(state.date)?.getDay() ?? -1;
+const planWeekday = () => parseDay(openDay)?.getDay() ?? -1;
 
 /* Under the Date: what day the plan is for. Quiet when it is the next
    working day; otherwise a warning with Set to tomorrow, which never blocks
    anything. The cases are checked in this order, and the last one catches
    every other date, a weekend one included. */
 function dateLine() {
-  const now = today(), nwd = nextWorkingDay(), d = state.date;
+  const now = today(), nwd = nextWorkingDay(), d = openDay;
   if (dateTyping() !== null) return { off: true, text: `Not a real day yet: type it as dd/mm/yyyy, or click the box for the calendar. The plan keeps ${parseDay(d) ? dayLabel(d) : 'no date'} until then.` };
   if (!parseDay(d)) return { off: true, text: `The date is not a real day. The next working day is ${dayLabel(nwd)}.` };
   if (d === nwd) return { off: false, text: `${dayLabel(d)}, the next working day.` };
@@ -235,12 +235,95 @@ function planningWords(n) {
 }
 function dateHeadInner() {
   if (dateTyping() !== null) return '<span class="date-big">Not a date yet</span>';
-  const d = parseDay(state.date);
+  const d = parseDay(openDay);
   if (!d) return '<span class="date-big">No date set</span>';
-  return `<span class="date-big">${WEEKDAYS[d.getDay()]} ${esc(dmyOf(state.date))}</span>`
-    + `<span class="date-away">${esc(planningWords(daysFromToday(state.date)))}</span>`;
+  return `<span class="date-big">${WEEKDAYS[d.getDay()]} ${esc(dmyOf(openDay))}</span>`
+    + `<span class="date-away">${esc(planningWords(daysFromToday(openDay)))}</span>`;
 }
 const dateHeadHtml = () => `<div id="dateHead" class="date-head">${dateHeadInner()}</div>`;
+
+/* ---------- drawn icons ----------
+   Inline SVG in currentColor, the same on every PC (no emoji). A car type's
+   wheels are filled with the surface behind them, so the body's lines stop
+   at the tyre. */
+const svg = (box, body, cls, width = 1.6) => `<svg class="${cls}" viewBox="${box}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true" focusable="false">${body}</svg>`;
+const CAR_TYPE = {
+  lift: { name: 'Lift truck', body: '<rect x="6" y="3" width="14" height="11" rx="1"/><path d="M20 6h5l4 4v4h-9z"/><path d="M1.5 15.5h4M5 7.5v8"/><circle class="wheel" cx="10.5" cy="16" r="2"/><circle class="wheel" cx="24.5" cy="16" r="2"/>' },
+  van: { name: 'Van', body: '<path d="M3 14V6a2 2 0 0 1 2-2h15l6 5h1.5A1.5 1.5 0 0 1 29 10.5V14z"/><path d="M20 4v5h6"/><circle class="wheel" cx="9" cy="15" r="2.2"/><circle class="wheel" cx="23" cy="15" r="2.2"/>' },
+  pickup: { name: 'Pickup', body: '<path d="M3 14v-4h12V5h7l4 5h2v4z"/><path d="M17 6.5V10h7"/><circle class="wheel" cx="8" cy="15" r="2.2"/><circle class="wheel" cx="22" cy="15" r="2.2"/>' },
+  car: { name: 'Car', body: '<path d="M3 14v-3.5l3-.5 3.5-4h10l4 4 4 .5V14z"/><path d="M9.5 10h14M15 6v4"/><circle class="wheel" cx="9" cy="14.5" r="2.2"/><circle class="wheel" cx="23" cy="14.5" r="2.2"/>' },
+};
+const TYPE_ORDER = ['lift', 'van', 'pickup', 'car'];
+const carType = (c) => (c && CAR_TYPE[c.type] ? c.type : 'van');
+const typeIcon = (type, cls = '') => svg('0 0 32 20', CAR_TYPE[CAR_TYPE[type] ? type : 'van'].body, `car-icon${cls ? ` ${cls}` : ''}`);
+const tokenIcon = () => svg('0 0 24 24', '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M9 15l2 2 4-4"/>', 'token-icon', 3);
+const cautionIcon = () => svg('0 0 24 24', '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/>', 'caution-icon', 2);
+
+/* ---------- the day strip ----------
+   Beside the day's heading: today and the six days after it, the open day in
+   hi-vis, today underlined, the weekend dimmed, and a token on every day
+   that has routes of its own. A day opened outside the week moves the week
+   so it shows. ‹ › step the open day itself. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function stripDays() {
+  const now = today();
+  const last = stepDate(now, 'day', 6);
+  const first = !parseDay(openDay) || (openDay >= now && openDay <= last) ? now
+    : openDay < now ? openDay : stepDate(openDay, 'day', -6);
+  return Array.from({ length: 7 }, (_, i) => stepDate(first, 'day', i));
+}
+function dayStripHtml() {
+  const now = today();
+  const cards = stripDays().map((day) => {
+    const d = parseDay(day);
+    const on = day === openDay, isToday = day === now, weekend = d.getDay() === 0 || d.getDay() === 6;
+    const pre = planned(day);
+    const cls = ['day-card', on && 'on', isToday && 'today', weekend && 'weekend', pre && 'planned'].filter(Boolean).join(' ');
+    const label = `${dayLabel(day)}${isToday ? ', today' : ''}, ${pre ? 'pre-planned' : 'nothing planned yet'}`;
+    return `<button type="button" class="${cls}" data-act="open-day" data-day="${day}" aria-label="${esc(label)}" aria-pressed="${on}" title="${esc(label)}">
+      ${pre ? `<span class="day-token">${tokenIcon()}</span>` : ''}
+      <span class="day-dow">${WEEKDAYS[d.getDay()].slice(0, 3)}</span>
+      <span class="day-num">${d.getDate()}</span>
+      <span class="day-mon">${MONTHS[d.getMonth()]}</span>
+      ${isToday ? '<span class="day-chip">Today</span>' : ''}
+    </button>`;
+  }).join('');
+  return `<nav id="dayStrip" class="day-strip" aria-label="Days to plan">
+    <button type="button" class="btn day-step" data-act="strip-step" data-by="-1" title="A day earlier" aria-label="Open the day before">‹</button>
+    <div class="day-cards">${cards}</div>
+    <button type="button" class="btn day-step" data-act="strip-step" data-by="1" title="A day later" aria-label="Open the day after">›</button>
+  </nav>`;
+}
+
+/* ---------- a day with nothing planned ----------
+   In place of the routes, one line of ways to start it: the day's own
+   template when it holds routes, the nearest planned day before it (or after
+   it, when none is before), or the route names alone. Nothing is saved, and
+   no token appears, until one is chosen. */
+function dayTemplate(day) {
+  const dow = parseDay(day)?.getDay();
+  if (dow === undefined) return null;
+  return state.templates.find((t) => t.weekday === String(dow) && t.routes.length)
+    || state.templates.find((t) => (typeof Store.weekdayOf === 'function' ? Store.weekdayOf(t.name) : groupWeekday(t.name)) === dow && t.routes.length) || null;
+}
+function nearestPlanned(day) {
+  const days = [...new Set(state.routes.map((r) => r.date))].filter((d) => d !== day).sort();
+  return days.filter((d) => d < day).pop() || days.find((d) => d > day) || null;
+}
+// The route names to start an empty day with: the nearest plan's, else the
+// names a new plan starts with.
+const emptyRoutes = (from) => (from ? dayRoutes(from).map((r) => newRoute(r.name, r.gapBefore)) : defaults().routes.map((r) => newRoute(r.name, r.gapBefore)));
+function startFromHtml() {
+  const t = dayTemplate(openDay);
+  const from = nearestPlanned(openDay);
+  const dow = parseDay(openDay)?.getDay();
+  const btns = [
+    t && `<button class="btn" data-act="start-day" data-from="template" data-id="${esc(t.id)}" title="${esc(`The ${t.name} template's ${plural(t.routes.length, 'route')}`)}">${esc(WEEKDAYS[dow])}'s template</button>`,
+    from && `<button class="btn" data-act="start-day" data-from="day" data-day="${from}" title="${esc(`A copy of the ${plural(dayRoutes(from).length, 'route')} planned for ${dayLabel(from)}`)}">${esc(dayLabel(from))}'s plan</button>`,
+    `<button class="btn" data-act="start-day" data-from="empty" title="The route names only, with nothing filled in">Empty</button>`,
+  ].filter(Boolean).join(' · ');
+  return `<div id="startFrom" class="start-from" role="group" aria-label="Start this day"><span>Nothing planned for ${esc(dayLabel(openDay))} yet. Start from:</span> ${btns}</div>`;
+}
 
 /* Only the day and the line, never the Date box above them: redrawing the box
    would take the focus out of it mid-typing. */
@@ -279,8 +362,59 @@ document.addEventListener('pointercancel', released, true);
 window.addEventListener('focus', drawDateLine);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') drawDateLine(); });
 
-function newRoute(name, gapBefore = false) {
-  return { id: uid(), name, driver: '', carId: '', positionId: '', round: '', highlight: false, gapBefore };
+function newRoute(name, gapBefore = false, date = openDay) {
+  return { id: uid(), name, driver: '', carId: '', positionId: '', round: '', highlight: false, gapBefore, date };
+}
+
+/* ---------- the day this browser has open ----------
+   Every route carries the day it is planned for, and the day plan is the
+   routes dated the open day. Which day is open belongs to this browser, like
+   the Colours switch (carcoord:pref:openDay), never to the plan: two managers
+   in one shared plan can each sit on a different day. */
+let openDay = (typeof Store.openDay === 'function' && Store.openDay()) || nextWorkingDay();
+// Store gives a route with no day the open one, so it has to know it too.
+if (typeof Store.setOpenDay === 'function') Store.setOpenDay(openDay, false);
+// The open day's routes, in plan order: the same objects as in state.routes,
+// so a field set on one is set on the plan.
+const dayRoutes = (day = openDay) => state.routes.filter((r) => r.date === day);
+// Whether a day has routes of its own: the token on its card.
+const planned = (day) => state.routes.some((r) => r.date === day);
+// keep: written for the next open as well; a day moved on open is not.
+function setOpenDay(day, keep = true) {
+  if (!parseDay(day)) return false;
+  openDay = day;
+  if (typeof Store.setOpenDay === 'function') Store.setOpenDay(day, keep);
+  return true;
+}
+/* A day opened by hand: a card, the Date box, a step, Set to tomorrow. The
+   day's crew comes in as it did when the date was the plan's (owner,
+   2026-10-01), and that is the only thing saved: who is in. `crew` false
+   for a date still being typed. */
+function openDayByHand(day, crew = true) {
+  if (!parseDay(day) || day === openDay) return false;
+  setOpenDay(day);
+  picking = null;
+  if (crew && loadDayCrew()) save();
+  return true;
+}
+/* After a whole plan is taken in (Import, a restore, the shared plan): a plan
+   from before dated routes opens on its own date, as it did. One with dated
+   routes keeps the open day, unless that day has nothing and the plan has
+   exactly one planned day, which opens. */
+function openPlanDay(day) {
+  if (parseDay(day)) { setOpenDay(day); return; }
+  if (planned(openDay)) return;
+  const days = [...new Set(state.routes.map((r) => r.date))];
+  if (days.length === 1) setOpenDay(days[0]);
+}
+/* The day's routes replaced by `next`, every other day's left where it is:
+   the day's block goes where its first route stood, or at the end. */
+function putDayRoutes(next, day = openDay) {
+  for (const r of next) r.date = day;
+  const others = state.routes.filter((r) => r.date !== day);
+  const first = state.routes.findIndex((r) => r.date === day);
+  const at = first < 0 ? others.length : state.routes.slice(0, first).filter((r) => r.date !== day).length;
+  state.routes = [...others.slice(0, at), ...next, ...others.slice(at)];
 }
 
 /* Drivers wear tags from a list of their own from schema 6 on. A store.js
@@ -293,10 +427,9 @@ function ownDriverTags() {
 }
 
 function defaults() {
-  const pos = (name) => ({ id: uid(), name, multi: name === 'Garage', labelId: '', note: '' });
+  const pos = (name) => newPosition(name, name === 'Garage');
   return {
     schemaVersion: Store.SCHEMA,
-    date: nextWorkingDay(),
     qrOnSheet: false,
     // Just the spots. The number after the slash on the pillar sheet is the
     // round, not part of the spot's name, so it lives in the route's own round
@@ -353,12 +486,11 @@ window.addEventListener('storage', (e) => {
 let armed = null;
 let notices = [];
 
-/* A passed date moved on open (step 6 of the start-up). It is in memory until
-   the next real change: `saved` is set once a save has written the moved date
-   to this browser, `inFile` once Reconnect or Choose save file… wrote it to
-   the file. Keep puts the old date back wherever the moved one went, and
-   nowhere else. It lasts until the plan or its date is replaced, or its
-   notice is put away. */
+/* A passed day moved on open (step 6 of the start-up): { from, to, plan }.
+   The open day is this browser's, so nothing is written: the passed day's
+   routes stay under their own date, and Keep opens that day again. It lasts
+   until the plan is replaced, another day is opened, or its notice is put
+   away. */
 let dateMove = null;
 // Set once another tab has saved a newer plan while this one is in a shared
 // plan; only a reload clears it. See the storage listener there.
@@ -372,7 +504,6 @@ const save = () => {
   // copy of this tab's plan goes to Backups, so nothing typed here is lost.
   if (planElsewhere) { roomFrozenBackup(); roomEdited(); return; }
   savedHere = true;
-  if (dateMove && state === dateMove.plan) dateMove.saved = true;
   const kept = Store.save(state);
   // In a shared plan, the change goes to the room too, and the room's plan as
   // confirmed is kept beside it (roomEdited and roomBaseWrite, there).
@@ -382,22 +513,22 @@ const save = () => {
 const isKeep = (n) => !!(n.offer && n.offer.act === 'keep-date');
 const dropKeep = () => { dateMove = null; notices = notices.filter((n) => !isKeep(n)); };
 
-/* Step 6 of the start-up: a saved date that has passed moves to the next
-   working day, on screen only. Nothing is written; the Keep notice offers the
-   old date back. The date is assigned last, so a failure before it leaves
-   the plan as it was saved. */
+/* Step 6 of the start-up: an open day that has passed moves to the next
+   working day, which opens that day's plan. Nothing is written; the passed
+   day's plan stays under its own date, and the Keep notice opens it again.
+   The day is moved last, so a failure before it leaves the day as it was. */
 function moveDateOnOpen() {
-  const from = state.date;
+  const from = openDay;
   const d = parseDay(from);
   if (!d || from >= today()) return;
   const to = nextWorkingDay();
-  const text = `${dayLabel(from)} has passed, so this plan is now dated ${dayLabel(to)}, the next working day. This browser saves the new date with your next change.`;
+  const text = `${dayLabel(from)} has passed, so ${dayLabel(to)}, the next working day, is open now. ${planned(from) ? `${dayLabel(from)}'s plan is kept under its own date.` : ''}`.trim();
   // Raised without taking the scroll: a file hold or the spot question keeps it.
   const raised = offerRaised;
   note('info', text, { act: 'keep-date', kind: '', id: '', text: `Keep ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}` });
   offerRaised = raised;
-  state.date = to;
-  dateMove = { from, to, plan: state, saved: false, inFile: false };
+  setOpenDay(to, false);
+  dateMove = { from, to, plan: state };
 }
 
 const listFor = (kind) => ({ route: state.routes, car: state.cars, position: state.positions, label: state.labels, driverTag: state.driverTags, driver: state.drivers, driverGroup: state.driverGroups, template: state.templates })[kind];
@@ -444,6 +575,12 @@ function labelChips(kind, item) {
 /* Everything a driver is, minted in one place so the rail, the tab and an
    applied group cannot drift apart on what a new one starts as. */
 const newDriver = (name) => ({ id: uid(), name, available: true, [tagField('driver')]: '', note: '' });
+// A new car is a van until its type is set; a new position carries its own
+// No lift trucks answer, so a later "Spot 3" is not ticked behind your back.
+const newCar = (reg) => ({ id: uid(), reg, labelId: '', note: '', type: 'van' });
+function newPosition(name, multi = false) {
+  return { id: uid(), name, multi, labelId: '', note: '', noLift: typeof Store.startsNoLift === 'function' && Store.startsNoLift(name) };
+}
 
 /* ---------- the clash rule ----------
    Two routes can share a packing spot as long as they are packed in different
@@ -473,7 +610,7 @@ function usage() {
   // '__proto__' would otherwise resolve to Object.prototype, skip the ??=,
   // and throw on every render with the bad data already saved.
   const cars = Object.create(null), pos = Object.create(null), spots = Object.create(null);
-  state.routes.forEach((r, at) => {
+  dayRoutes().forEach((r, at) => {
     if (r.carId) (cars[r.carId] ??= []).push({ r, at });
     // Two maps, because two different questions get asked of them: `pos` is
     // "is this spot in use at all", which is what a spot's status and the rail
@@ -597,6 +734,23 @@ const routeNames = (entries) => entries.map(({ r }) => dash(r.name)).join(', ');
 // it would drop a genuine twin along with the route itself.
 const elsewhere = (entries, at) => (entries || []).filter((e) => e.at !== at);
 
+/* The open day's lift trucks standing at a position ticked No lift trucks:
+   warned about like a clash, never refused. */
+const isLift = (car) => !!car && car.type === 'lift';
+const liftLine = (car, pos) => `${car.reg} is a lift truck at ${pos.name}, which is marked No lift trucks`;
+function liftTrucksAt(use = usage()) {
+  const out = [];
+  for (const posId of Object.keys(use.pos)) {
+    const pos = byId(state.positions, posId);
+    if (!pos || pos.noLift !== true) continue;
+    for (const entry of use.pos[posId]) {
+      const car = byId(state.cars, entry.r.carId);
+      if (isLift(car)) out.push({ car, pos, entry });
+    }
+  }
+  return out;
+}
+
 /* Every logical problem in the current plan. These are advisory: a leader
    sometimes genuinely wants two routes on one car for half a day, so the
    app says so rather than refusing. */
@@ -624,6 +778,12 @@ function problems() {
     const lab = byId(state.labels, pos.labelId);
     if (lab) { lines.push(`${pos.name} is marked ${labelName(lab)} but is on ${routes.length > 1 ? 'routes' : 'route'} ${named(routes)}`); flag(routes); }
   }
+  // A lift truck at a spot ticked No lift trucks: one line per route, and the
+  // spot's box on the map outlined (liftTrucksAt).
+  for (const { car, pos, entry } of liftTrucksAt(use)) {
+    lines.push(liftLine(car, pos));
+    flag([entry]);
+  }
   // A double booking belongs to a spot and a round together. Spots flagged
   // "many cars" (the Garage) are shared on purpose and never clash.
   for (const key of Object.keys(use.spots)) {
@@ -644,7 +804,7 @@ const liveSig = () => {
   const { lines, rows } = problems();
   // The rail resolves a driver by folded name, so fold here for the same
   // reason: "a. novak" becoming "A. Novak" must not read as a change.
-  const atWheel = state.routes.map((r) => `${r.name}:${fold(r.driver)}`).join(',');
+  const atWheel = dayRoutes().map((r) => `${r.name}:${fold(r.driver)}`).join(',');
   return `${lines.join('|')}#${[...rows].sort().join(',')}#${atWheel}`;
 };
 
@@ -937,7 +1097,7 @@ const ctxRouteCount = (on) => (on.length === 1 ? `route ${on[0].r.name.trim() ||
    routes still missing one, in plan order, as a drop onto the row would set
    them. Four at most, and past that a line saying how many more. */
 function ctxPutOn(take, value) {
-  const free = state.routes.filter((r) => (take === 'driver' ? !fold(r.driver) : !r.carId));
+  const free = dayRoutes().filter((r) => (take === 'driver' ? !fold(r.driver) : !r.carId));
   const out = free.slice(0, 4).map((r) => ({ act: 'put-on', data: { kind: 'route', id: r.id, take, value }, text: `Put on route ${r.name.trim() || '-'}` }));
   if (free.length > 4) out.push({ off: true, text: `${free.length - 4} more route${free.length - 4 === 1 ? '' : 's'} without one` });
   return out;
@@ -1047,8 +1207,8 @@ function ctxTemplate(t) {
     { act: 'peek-template', data: t0, text: tplOpen === t.id ? 'Hide contents' : 'Show contents' },
   ] : [], [
     { act: 'resave-template', data: t0, arm: `resave:${t.id}`, text: 'Save the plan into it',
-      cost: t.routes.length ? `Its ${plural(t.routes.length, 'route')} ${t.routes.length === 1 ? 'becomes' : 'become'} the plan's ${state.routes.length}`
-        : `It holds nothing yet; it becomes the plan's ${plural(state.routes.length, 'route')}` },
+      cost: t.routes.length ? `Its ${plural(t.routes.length, 'route')} ${t.routes.length === 1 ? 'becomes' : 'become'} the plan's ${dayRoutes().length}`
+        : `It holds nothing yet; it becomes the plan's ${plural(dayRoutes().length, 'route')}` },
     { act: 'del', data: t0, arm: `del:${t.id}`, text: 'Delete template', cost: `${plural(t.routes.length, 'route')}. The plan is not touched.` },
   ]];
 }
@@ -1235,6 +1395,7 @@ function railRow(kind, item, label, where, extra = '', cls = '') {
       data-drag="${kind}" data-id="${esc(item.id)}" title="${esc(title)}">
     <span class="grip" aria-hidden="true">⠿</span>
     <span class="dot"${lab ? ` style="--c:${esc(colour(lab.color))}"` : ''} title="${esc(lab ? labelName(lab) : 'No tag')}"></span>
+    ${kind === 'car' ? `<span class="rail-type" title="${esc(CAR_TYPE[carType(item)].name)}">${typeIcon(carType(item))}</span>` : ''}
     <input class="rail-name" type="text" data-kind="${kind}" data-id="${esc(item.id)}" data-field="${field}"
       value="${esc(item[field])}" aria-label="${label}">
     ${where}
@@ -1275,7 +1436,7 @@ function railCars(use) {
    owning it. Someone written in who is not on the roster still drives. */
 function driverUsage() {
   const by = Object.create(null);
-  state.routes.forEach((r, at) => {
+  dayRoutes().forEach((r, at) => {
     const k = fold(r.driver);
     if (k) (by[k] ??= []).push({ r, at });
   });
@@ -1379,17 +1540,21 @@ document.addEventListener('scroll', (e) => {
 
 function renderPlan() {
   const { lines: found, rows: flagged, use } = problems();
-  const rows = state.routes.map((r, at) => {
+  const rows = dayRoutes().map((r, at) => {
     const warns = [];
+    const rowPos = byId(state.positions, r.positionId);
+    const rowCar = byId(state.cars, r.carId);
     // Options stay pickable even when they clash; the note says what you are
     // walking into and the row flags it afterwards.
     const carOpts = [...state.cars].sort((a, b) => collate(a.reg, b.reg)).map((c) => {
       const lab = byId(state.labels, c.labelId);
       const others = elsewhere(use.cars[c.id], at);
-      const bits = [lab && labelName(lab), others.length && `on route ${routeNames(others)}`].filter(Boolean);
+      const liftHere = isLift(c) && rowPos && rowPos.noLift === true;
+      const bits = [lab && labelName(lab), others.length && `on route ${routeNames(others)}`, liftHere && `lift truck, ${rowPos.name} is marked No lift trucks`].filter(Boolean);
       const sel = c.id === r.carId;
       if (sel && lab) warns.push(`${c.reg} is marked ${labelName(lab)}`);
       if (sel && others.length) warns.push(`${c.reg} is also on route ${routeNames(others)}`);
+      if (sel && liftHere) warns.push(liftLine(c, rowPos));
       return `<option value="${esc(c.id)}" ${sel ? 'selected' : ''}>${esc(c.reg + (bits.length ? ` \u00b7 ${bits.join(' \u00b7 ')}` : ''))}</option>`;
     }).join('');
     const posOpts = state.positions.map((p) => {
@@ -1408,7 +1573,7 @@ function renderPlan() {
     return `<tr class="${cls}" data-route="${esc(r.id)}">
       <td>${field('route', r.id, 'name', r.name, 'class="short"')}</td>
       <td>${field('route', r.id, 'driver', r.driver, 'placeholder="-" autocomplete="off" aria-haspopup="true"')}</td>
-      <td><select data-kind="route" data-id="${esc(r.id)}" data-field="carId"><option value="">-</option>${carOpts}</select></td>
+      <td class="car-cell${rowCar ? ' typed' : ''}">${rowCar ? `<span class="car-cell-type" title="${esc(CAR_TYPE[carType(rowCar)].name)}">${typeIcon(carType(rowCar), isLift(rowCar) && rowPos && rowPos.noLift === true ? 'lift-warn' : '')}</span>` : ''}<select data-kind="route" data-id="${esc(r.id)}" data-field="carId"><option value="">-</option>${carOpts}</select></td>
       <td><select data-kind="route" data-id="${esc(r.id)}" data-field="positionId"><option value="">-</option>${posOpts}</select></td>
       <td>${field('route', r.id, 'round', r.round, 'class="short" placeholder="-"')}</td>
       <td class="btns">
@@ -1439,19 +1604,19 @@ function renderPlan() {
         <button type="button" class="btn date-cal" data-act="pick-date" title="Pick the date from a calendar" aria-label="Pick the date from a calendar">\u{1F4C5}</button>
         <button type="button" class="btn date-step" data-act="date-step" data-unit="day" data-by="1" title="A day later" aria-label="A day later">›</button>
         <button type="button" class="btn date-step" data-act="date-step" data-unit="month" data-by="1" title="A month later" aria-label="A month later">»</button>
-        <input id="datePick" type="date" tabindex="-1" aria-hidden="true" value="${esc(parseDay(state.date) ? state.date : '')}">
+        <input id="datePick" type="date" tabindex="-1" aria-hidden="true" value="${esc(parseDay(openDay) ? openDay : '')}">
       </span>
       <button class="btn" data-act="add-route">+ Add route</button>
       <button class="btn ${armed === 'clear' ? 'armed' : ''}" data-act="clear-day">${armed === 'clear' ? 'Sure? Click again' : 'Clear drivers, cars, positions and rounds'}</button>
     </div>
-    ${dateHeadHtml()}
+    <div class="date-row">${dateHeadHtml()}${dayStripHtml()}</div>
     ${dateLineHtml()}
     <div class="plan">
       <div class="plan-main">
-        <div class="plan-table" data-keep-scroll="table"><table class="grid">
+        ${rows ? `<div class="plan-table" data-keep-scroll="table"><table class="grid">
           <thead><tr><th>Route${infoBtn('plan-routes')}</th><th>Driver</th><th>Car</th><th>Position</th><th>Round</th><th></th><th></th></tr></thead>
           <tbody>${rows}</tbody>
-        </table></div>
+        </table></div>` : startFromHtml()}
         ${renderTemplates()}
         ${renderWeek()}
         <div id="planMap" class="plan-map">${mapSlot(use)}</div>
@@ -1617,7 +1782,7 @@ function templateCard(t) {
         <div class="tpl-acts">
           ${n ? actBtn('ask-template', 'template', t.id, 'Load', 'primary-ish tpl-load', `title="Put the ${esc(t.name)} template on the plan; it asks which parts to take first"`) : ''}
           ${actBtn('resave-template', 'template', t.id, saving ? 'Sure?' : 'Save', `tpl-save${saving ? ' armed' : ''}`,
-            `title="Save the ${state.routes.length} routes on the plan into ${esc(t.name)}${n ? `, in place of its ${n}` : ''}"`)}
+            `title="Save the ${dayRoutes().length} routes on the plan into ${esc(t.name)}${n ? `, in place of its ${n}` : ''}"`)}
         </div>
       </div>
     </div>`;
@@ -1666,7 +1831,7 @@ function renderWeek() {
     const ids = g ? crewIds(g) : new Set();
     const name = WEEKDAYS[day];
     const marked = day === planDay;
-    const attrs = `data-day="${day}"${marked ? ` aria-current="date" title="The plan's date is this day (${esc(dayLabel(state.date))})"` : ''}`;
+    const attrs = `data-day="${day}"${marked ? ` aria-current="date" title="The day being planned is this day (${esc(dayLabel(openDay))})"` : ''}`;
     const head = `<div class="week-day">${name}</div>`;
     if (!ids.size) {
       return `<div class="week-col quiet${marked ? ' plan-day' : ''}" ${attrs}>${head}
@@ -1704,8 +1869,9 @@ function mapParts(use) {
   // An index.html cached from before the map pairs this app.js with no map.js.
   if (typeof ParkingMap === 'undefined') return { drawing: '<p class="parking-note">Reload the page to see the parking map.</p>', list: '' };
   try {
+    const lifted = new Set(liftTrucksAt(use).map((x) => x.pos.id));
     const m = ParkingMap.model({
-      positions: state.positions.map(({ id, name, multi, labelId, note }) => ({ id, name, multi: multi === true, labelId, note })),
+      positions: state.positions.map(({ id, name, multi, labelId, note }) => ({ id, name, multi: multi === true, labelId, note, liftWarn: lifted.has(id) })),
       labels: state.labels.map(({ id, name, color }) => ({ id, name, color })),
       cars: state.cars.map(({ id, reg }) => ({ id, reg })),
       rounds: Object.values(use.spots).map((e) => ({
@@ -1760,7 +1926,7 @@ function weekSave(day) {
    for that template stays put — the plan changed, not what it is for. */
 // The plan's routes as a template keeps them: no ids, and never the date.
 // One mapping for Save as template and for a menu's Replace.
-const templateRoutes = () => state.routes.map((r) => ({
+const templateRoutes = () => dayRoutes().map((r) => ({
   name: r.name, driver: r.driver, carId: r.carId, positionId: r.positionId,
   round: r.round, highlight: r.highlight, gapBefore: r.gapBefore,
 }));
@@ -1871,6 +2037,13 @@ function driverGroups() {
     ${cards || '<p class="empty">No groups yet. Make one for the crew you plan with most \u2014 it takes one click to put them all in.</p>'}`;
 }
 
+/* A car's type: four drawn buttons, the one it is pressed. */
+function typeChips(c) {
+  const now = carType(c);
+  return `<span class="type-chips" role="group" aria-label="${esc(`Type of ${c.reg}`)}">${TYPE_ORDER.map((t) =>
+    `<button type="button" class="type-chip${now === t ? ' on' : ''}" data-act="set-type" data-kind="car" data-id="${esc(c.id)}" data-type="${t}" aria-pressed="${now === t}" aria-label="${CAR_TYPE[t].name}" title="${CAR_TYPE[t].name}">${typeIcon(t)}</button>`).join('')}</span>`;
+}
+
 function renderCars() {
   const use = usage();
   // Every car lands in exactly one of these: on a route (whatever its
@@ -1880,6 +2053,7 @@ function renderCars() {
   const free = state.cars.filter((c) => !c.labelId && !use.cars[c.id]).length;
   const rows = state.cars.map((c) => `<tr class="${use.cars[c.id] ? 'assigned' : ''}">
     <td>${field('car', c.id, 'reg', c.reg, 'class="short" style="width:110px"')}</td>
+    <td>${typeChips(c)}</td>
     <td>${assignCell(use.cars[c.id])}</td>
     <td>${labelChips('car', c)}</td>
     <td>${field('car', c.id, 'note', c.note, 'placeholder="Note (e.g. back Friday)"')}</td>
@@ -1893,7 +2067,7 @@ function renderCars() {
       <button class="btn" data-act="add-car">+ Add car</button>
     </div>
     ${state.cars.length
-      ? `<table class="grid"><thead><tr><th>Reg.</th><th>Assigned to${infoBtn('cars-assigned')}</th><th>Status${infoBtn('cars-status')}</th><th>Note</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      ? `<table class="grid"><thead><tr><th>Reg.</th><th>Type</th><th>Assigned to${infoBtn('cars-assigned')}</th><th>Status${infoBtn('cars-status')}</th><th>Note</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
       : `<p class="empty">No cars yet. Paste the whole fleet into the box above at once \u2014 separate registrations with spaces, commas or semicolons.</p>`}`;
 }
 
@@ -1901,17 +2075,18 @@ function renderPositions() {
   const rows = state.positions.map((p) => `<tr>
     <td>${field('position', p.id, 'name', p.name, 'style="width:140px"')}</td>
     <td><label><input type="checkbox" data-kind="position" data-id="${esc(p.id)}" data-field="multi" ${p.multi ? 'checked' : ''}> Many cars</label></td>
+    <td><label><input type="checkbox" data-kind="position" data-id="${esc(p.id)}" data-field="noLift" ${p.noLift === true ? 'checked' : ''}> No lift trucks</label></td>
     <td>${labelChips('position', p)}</td>
     <td>${field('position', p.id, 'note', p.note, 'placeholder="Note"')}</td>
     <td class="btns">${moveDel('position', p.id)}</td></tr>`).join('');
   $('#tab-positions').innerHTML = `
     <h2>Positions${infoBtn('positions-map')}</h2>
-    <p class="hint">Packing spots, garage, ports. "Many cars" lets several routes share it (like Garage) without a warning. The parking map on the Day plan finds Spot 1 to Spot 5 and the gate by name; a renamed spot moves to the list under it.</p>
+    <p class="hint">Packing spots, garage, ports. "Many cars" lets several routes share it (like Garage) without a warning. "No lift trucks" warns when a car set to Lift truck on the Cars tab is put there. The parking map on the Day plan finds Spot 1 to Spot 5 and the gate by name; a renamed spot moves to the list under it.</p>
     <div class="bar">
       <input id="newPos" type="text" placeholder="Name, e.g. Spot 6 or Port 3">
       <button class="btn" data-act="add-position">+ Add position</button>
     </div>
-    <table class="grid"><thead><tr><th>Name</th><th>Sharing${infoBtn('positions-many')}</th><th>Status${infoBtn('positions-status')}</th><th>Note</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    <table class="grid"><thead><tr><th>Name</th><th>Sharing${infoBtn('positions-many')}</th><th>Lift trucks</th><th>Status${infoBtn('positions-status')}</th><th>Note</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function renderLabels() {
@@ -1991,9 +2166,12 @@ const plural = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
 // What a plan holds, in the words the Data tab uses wherever one plan is
 // weighed up against another: the save-file question, and the archive rows.
 function planSummary(s, templates = false) {
-  const [y, m, d] = String(s.date || '').split('-');
+  // Each route carries its day; a plan from before that has one date.
+  const days = [...new Set(s.routes.map((r) => r.date).filter(Boolean))].sort();
+  const when = days.length > 1 ? `${days.length} days planned, ${dmyOf(days[0])} to ${dmyOf(days[days.length - 1])}`
+    : `dated ${dmyOf(days[0] || s.date) || '//'}`;
   return [plural(s.routes.length, 'route'), plural(s.cars.length, 'car'), plural(s.drivers.length, 'driver'),
-    ...(templates ? [plural(s.templates.length, 'template')] : []), `dated ${d}/${m}/${y}`].join(', ');
+    ...(templates ? [plural(s.templates.length, 'template')] : []), when].join(', ');
 }
 
 function fileStatus() {
@@ -2214,10 +2392,10 @@ const spotCell = (r) => [byId(state.positions, r.positionId)?.name, String(r.rou
 const printsOnSheet = (labelId) => byId(state.labels, labelId)?.onSheet === true;
 
 function renderSheet() {
-  const [y, m, d] = (state.date || today()).split('-');
+  const [y, m, d] = (openDay || today()).split('-');
   // Warnings belong on screen, before printing: the paper shows the plan and
   // nothing that argues with it.
-  const rows = state.routes.map((r) =>
+  const rows = dayRoutes().map((r) =>
     (r.gapBefore ? '<tr class="spacer"><td colspan="4"></td></tr>' : '') +
     `<tr class="${r.highlight ? 'hl' : ''}">
       <td class="rn">${dash(r.name)}</td>
@@ -2259,7 +2437,7 @@ function render() {
   drainStoreNotices();
   // Keep goes once the plan or its date has been replaced (Import, Restore, a
   // share code, a typed date), or its notice has been put away.
-  if (dateMove && (state !== dateMove.plan || state.date !== dateMove.to || !notices.some(isKeep))) dropKeep();
+  if (dateMove && (state !== dateMove.plan || openDay !== dateMove.to || !notices.some(isKeep))) dropKeep();
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('active', s.id === `tab-${tab}`));
   document.body.classList.toggle('show-sheet', tab === 'preview');
@@ -2306,30 +2484,30 @@ document.addEventListener('input', (e) => {
   // A date half typed is not a day yet: nothing changes and nothing is saved;
   // only the day and the line under the box say so, until it reads one.
   if (kind === 'meta' && name === 'date' && dateTyping() !== null) { drawDateLine(); return; }
-  const dayWas = state.date;
-  if (kind === 'meta') state[name] = name === 'date' ? typedDay(value) : value;
+  // The Date box opens a day: this browser's, never the plan's. The day's
+  // crew loads only to a date written out whole: editing "05/10/2026" in
+  // place passes through "2/10/2026", which is a real day, and loading its
+  // crew on the way would overwrite who is in (review, 2026-10-01).
+  if (kind === 'meta' && name === 'date') {
+    const day = typedDay(value);
+    if (!day || day === openDay) { drawDateLine(); return; }
+    openDayByHand(day, /^(\d{2}[/.-]\d{2}[/.-]\d{4}|\d{4}-\d{2}-\d{2})$/.test(String(value).trim()));
+    if (document.activeElement === el) redrawKeepingCaret(el); else renderKeepingFocus();
+    return;
+  }
+  if (kind === 'meta') state[name] = value;
   else {
     const item = byId(listFor(kind) || [], id);
     if (!item) return;
     item[name] = value;
   }
-  // The day's crew loads only when the date really changes, and only to a
-  // date written out whole: editing "05/10/2026" in place passes through
-  // "2/10/2026", which is a real day, and loading its crew on the way would
-  // overwrite who is in (review, 2026-10-01). A date retyped as it was loads
-  // nothing, so availability set by hand stays.
-  const crewMoved = kind === 'meta' && name === 'date' && state.date !== dayWas && !!parseDay(state.date)
-    && /^(\d{2}[/.-]\d{2}[/.-]\d{4}|\d{4}-\d{2}-\d{2})$/.test(String(value).trim()) && loadDayCrew();
   save();
   // A tick is often pressed with Space, and the next Tab has to go on from it.
   if (el.type === 'checkbox') renderKeepingFocus();
   else if (el.tagName === 'SELECT') render();
   else if (before !== null && liveSig() !== before) redrawKeepingCaret(el);
   else if (regroup && weekSig() !== weekWas) redrawKeepingCaret(el);
-  // A day's crew loaded: the rail and the week redraw, the focus staying where
-  // it was (the Date box, or the step button pressed).
-  else if (crewMoved) { if (document.activeElement === el) redrawKeepingCaret(el); else renderKeepingFocus(); }
-  else { renderSheet(); renderPicker(); renderMap(); if (kind === 'meta' && name === 'date') drawDateLine(); }
+  else { renderSheet(); renderPicker(); renderMap(); }
 });
 
 /* Redraw the lot without interrupting the typing that caused it: render()
@@ -2467,7 +2645,7 @@ function renderShareDialog() {
     ${staleSince(pending.tick) ? STALE_LINE : ''}
     <p>A day plan for <b>${y ? `${d}/${m}/${y}` : 'an unknown date'}</b> with <b>${sum.routes} routes</b>${sum.hasEverything ? `, plus ${sum.cars} cars, ${sum.positions} positions and their labels${sum.drivers ? `, and ${sum.drivers} drivers with their groups` : ''}` : ''}.</p>
     ${missing.length ? `<p class="status warn-status">It mentions ${missing.join(' and ')}.</p>` : ''}
-    <p class="status warn-status"><b>This replaces the day plan on screen.</b> A backup is taken first, so you can undo it from Backups.</p>
+    <p class="status warn-status"><b>${parseDay(sum.date) ? `This replaces the plan for ${esc(dayLabel(sum.date))}` : 'This replaces the day plan on screen'}${dayRoutes(parseDay(sum.date) ? sum.date : openDay).length ? '' : ', which has nothing planned yet'}.</b> Other days are not touched. A backup is taken first, so you can undo it from Backups.</p>
     ${bothLine()}
 
     ${sum.hasEverything ? `<fieldset>
@@ -2494,8 +2672,8 @@ async function copyOut(text) {
 
 async function shareAction(act, b) {
   switch (act) {
-    case 'share-make': shareOut = ''; await copyOut(await Share.encode(state, b.dataset.mode)); return;
-    case 'share-link': shareOut = ''; await copyOut(Share.linkFor(await Share.encode(state, 'day'))); return;
+    case 'share-make': shareOut = ''; await copyOut(await Share.encode(state, b.dataset.mode, openDay)); return;
+    case 'share-link': shareOut = ''; await copyOut(Share.linkFor(await Share.encode(state, 'day', openDay))); return;
     case 'share-read': {
       const raw = $('#shareIn').value;
       const fromLink = /#d=(.+)$/.exec(raw.trim());
@@ -2505,12 +2683,13 @@ async function shareAction(act, b) {
       return;
     }
     case 'share-apply': {
-      const { state: next, skipped } = Share.apply(state, pending.share, pending);
+      const { state: next, skipped, day } = Share.apply(state, pending.share, { ...pending, day: openDay });
       if (!Store.snapshot(state, 'Loading a shared list')) { render(); return; }   // the warning says why
       state = next;
+      setOpenDay(day || openDay);
       save();
       const left = [...skipped.cars, ...skipped.positions];
-      note('info', `Loaded ${state.routes.length} routes for ${state.date}.${left.length ? ` Left blank: ${left.join(', ')}.` : ''}`);
+      note('info', `Loaded ${dayRoutes().length} routes for ${dayLabel(openDay)}.${left.length ? ` Left blank: ${left.join(', ')}.` : ''}`);
       $('#shareDlg').close();
       pending.share = null;
       render();
@@ -2902,6 +3081,7 @@ Presence.attach({
   live: () => roomLive() && !!room.caught && !!room.conn && room.conn.status === 'connected',
   send: roomSendPresence,
   rerender: () => renderKeepingFocus(),
+  day: () => openDay,
 });
 
 // Whether a catchup shows ops past its snapshot: any op in it, or a room seq
@@ -3224,11 +3404,10 @@ function roomCatchUp(r, f, snap, ops) {
   if (!r.rep) {
     const now = roomPlanOf(f, snap, ops);
     if (!now) { r.ahead = !!(snap && snap.plan) || opsAhead(f); return; }
-    // The same plan, read as this build reads it; the date moved on open
-    // (not saved yet) may be either.
+    // The same plan, read as this build reads it.
     const { state: theirs } = Store.parseImport(JSON.stringify(now.confirmed), defaults);
     const text = theirs ? JSON.stringify(theirs) : null;
-    const same = text === JSON.stringify(state) || (dateMove && state === dateMove.plan && !dateMove.saved && text === JSON.stringify({ ...state, date: dateMove.from }));
+    const same = text === JSON.stringify(state);
     if (same) { r.rep = Sync.replica(now.seq, now.confirmed); r.legacy = false; roomBaseWrite(r); } else r.legacy = true;
     return;
   }
@@ -3273,20 +3452,18 @@ function fieldIn(plan, kind, id, field) {
 const setIn = (plan, h, value) => Sync.apply(plan, h.kind === 'meta' ? { op: 'set', kind: 'meta', field: h.field, value } : { op: 'set', kind: h.kind, id: h.id, field: h.field, value });
 
 // What is on screen beyond what the room has been told, as a batch to send.
-// A field held while typed in stays out until it is left; the date moved on
-// open stays out until the next real change saves it (moveDateOnOpen).
+// A field held while typed in stays out until it is left. The open day is
+// this browser's and never on the plan, so it is never sent.
 // was: Map fieldKey -> the value a released field's `was` says.
 function roomCapture(r, was = null) {
   if (!r || !r.rep || r.legacy || roomReadOnly(r)) return null;
-  const movedDate = dateMove && state === dateMove.plan && !dateMove.saved;
   // Holds kept from before a reload: their edits are rebuilt here, once.
   const kept = r.wasKept;
   if (kept.size) {
     was = new Map([...[...kept].map(([k, h]) => [k, h.base]), ...(was || [])]);
     r.wasKept = new Map();
   }
-  const skip = (c) => c.op === 'set' && ((c.kind === 'meta' && c.field === 'date' && movedDate)
-    || (r.holds.has(Sync.fieldKey(c.kind, c.id, c.field)) && !(was && was.has(Sync.fieldKey(c.kind, c.id, c.field)))));
+  const skip = (c) => c.op === 'set' && ((r.holds.has(Sync.fieldKey(c.kind, c.id, c.field)) && !(was && was.has(Sync.fieldKey(c.kind, c.id, c.field)))));
   const batch = r.rep.capture(state, { skip, was });
   if (batch) roomStamp(r, batch);
   if (batch && kept.size) {
@@ -3512,10 +3689,23 @@ document.addEventListener('focusout', () => {
 let typedIn = null;
 document.addEventListener('input', () => { const f = focusedField(); if (f) typedIn = f.key; }, true);
 
+/* A room's plan from before routes carried dates (schema 6) has one date for
+   all of them, and a route an older copy added has none: each such route
+   takes the plan's date, or the open day, and the plan-wide date goes, as
+   normalise does it. The next edit sends those dates to the room. */
+function datedPlan(plan) {
+  if (!plan || typeof plan !== 'object' || !Array.isArray(plan.routes)) return plan;
+  const undated = plan.routes.some((r) => r && typeof r === 'object' && !parseDay(r.date));
+  if (!undated && !('date' in plan)) return plan;
+  const { date, ...rest } = plan;
+  const day = parseDay(date) ? date : openDay;
+  return { ...rest, routes: plan.routes.map((r) => (r && typeof r === 'object' && !parseDay(r.date) ? { ...r, date: day } : r)) };
+}
 // Put `next` on screen in place: `state` stays the same object (dateMove and
 // the rest hold it), and only the parts that changed are replaced, with copies
 // of their own, so an edit on screen can never reach the replica's plans.
 function roomPatch(next) {
+  next = datedPlan(next);
   const keys = [...Object.keys(next), ...Object.keys(state).filter((k) => !(k in next))];
   let changed = false;
   for (const k of keys) {
@@ -3796,11 +3986,12 @@ async function roomRestore(id, looked) {
   if (!got || !got.plain) { roomFetchFailed(got); return; }
   const name = got.name || 'Unnamed';
   if (planSchema(got.plain) > Store.SCHEMA) { note('warn', `Update the app to restore \u201c${name}\u201d: it was saved by a newer version of Car Coordinator. Nothing was changed.`); renderKeepingFocus(); return; }
-  const { state: next, error } = Store.parseImport(JSON.stringify(got.plain.plan), defaults);
+  const { state: next, error, day } = Store.parseImport(JSON.stringify(got.plain.plan), defaults);
   if (error || !next) { note('warn', 'That version could not be read, so nothing was changed.'); renderKeepingFocus(); return; }
   if (!Store.snapshot(state, `Before restoring the shared version \u201c${name}\u201d`)) { render(); return; }   // the warning says why
   const live = roomLive();
   state = next;
+  openPlanDay(day);
   save();
   note('info', live
     ? `Restored the shared version \u201c${name}\u201d for both of you. What was on screen before is in Backups.`
@@ -4260,11 +4451,13 @@ function roomOfferEnd() {
 function previewHtml(plan, verb) {
   const p = Sync.joinPreview(state, plan);
   // From the room, so read as a stranger's: a date the app writes, or none.
-  const [y, m, d] = /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date.split('-') : [];
+  const days = Array.isArray(p.days) ? p.days.filter((x) => parseDay(x)) : parseDay(p.date) ? [p.date] : [];
   const n = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`;
+  const dated = days.length > 1 ? `has plans for <b>${days.length} days</b>, ${esc(dmyOf(days[0]))} to ${esc(dmyOf(days[days.length - 1]))},`
+    : `is dated <b>${days.length ? esc(dmyOf(days[0])) : 'no date'}</b>`;
   const groups = [['Cars', p.onlyHere.cars], ['Positions', p.onlyHere.positions], ['Labels', p.onlyHere.labels], ['Drivers', p.onlyHere.drivers], ['Day groups', p.onlyHere.crews], ['Templates', p.onlyHere.templates]]
     .filter(([, names]) => names.length);
-  return `<p>It is dated <b>${y ? `${d}/${m}/${y}` : 'no date'}</b> and holds <b>${n(p.routes, 'route')}</b>, ${n(p.cars, 'car')}, ${n(p.drivers, 'driver')} and ${n(p.templates, 'template')}.</p>
+  return `<p>It ${dated} and holds <b>${n(p.routes, 'route')}</b>, ${n(p.cars, 'car')}, ${n(p.drivers, 'driver')} and ${n(p.templates, 'template')}.</p>
     <p class="status warn-status"><b>${verb} replaces everything on screen: the day plan and the setup.</b> Your own plan goes into Backups first, so you can get it back.</p>
     ${groups.length ? `<p>Only on this PC, so kept in that Backup and not in what you take:</p>
       <ul class="room-only">${groups.map(([what, names]) => `<li><b>${what}:</b> ${names.map(esc).join(', ')}</li>`).join('')}</ul>` : ''}`;
@@ -4306,7 +4499,7 @@ function roomTake() {
   const o = roomOffer;
   if (planElsewhere) { note('warn', 'The plan changed in another tab, so nothing was taken. Reload this tab first.'); roomOfferEnd(); render(); return; }
   if (!o || !o.room || o.schema > Store.SCHEMA || o.ahead) return;
-  const { state: next, error } = Store.parseImport(JSON.stringify(o.room.confirmed), defaults);
+  const { state: next, error, day } = Store.parseImport(JSON.stringify(o.room.confirmed), defaults);
   if (error || !next) { note('warn', 'The shared plan could not be read, so nothing was changed.'); roomOfferEnd(); render(); return; }
   if (!Store.snapshot(state, 'Before joining the shared plan')) { roomOfferEnd(); render(); return; }   // the warning says why
   if (!Store.setPref('room', o.secret)) {
@@ -4321,6 +4514,7 @@ function roomTake() {
   const base = { seq: o.room.seq, plan: o.room.confirmed };
   roomStop();
   state = next;
+  openPlanDay(day);
   save();
   roomStart(o.secret, base);
   tab = 'data';
@@ -4428,11 +4622,7 @@ async function dataAction(act, b, fromKeyboard = false) {
   switch (act) {
     case 'link-file':
     case 'reconnect-file': {
-      // Either can write the screen, moved date and all, to the file: Keep
-      // then has to put the old date back there too.
-      const was = Store.file.lastSaved;
       await (act === 'link-file' ? Store.linkFile(state, defaults) : Store.reconnect(state, defaults));
-      if (dateMove && state === dateMove.plan && Store.file.lastSaved !== was) dateMove.inFile = true;
       break;
     }
     // The answers to the hold Reconnect puts up. Whatever is given up goes
@@ -4443,6 +4633,7 @@ async function dataAction(act, b, fromKeyboard = false) {
       if (!Store.snapshot(state, 'Before loading the save file')) break;   // render() shows why
       Store.release();
       state = h.state;
+      openPlanDay(h.raw && h.raw.date);
       // This browser only (the file holds it already), and, in a shared
       // plan, to the room now as any edit is, not at some later capture.
       if (planElsewhere) roomFrozenBackup();
@@ -4490,6 +4681,7 @@ async function dataAction(act, b, fromKeyboard = false) {
       const next = Store.restore(entry, defaults);
       if (!next) break;                        // render() carries its reason
       state = next;
+      openPlanDay(null);
       note('info', `Restored the backup from ${when(entry.t)}.`);
       save();
       break;
@@ -4501,10 +4693,11 @@ async function dataAction(act, b, fromKeyboard = false) {
       if (!confirmTwice(`archive:${t}`, fromKeyboard)) return;
       const entry = Store.archives().find((a) => a.kind === 'update' && a.t === t);
       if (!entry) break;
-      const { state: next, error } = Store.parseImport(entry.text, defaults);
+      const { state: next, error, day } = Store.parseImport(entry.text, defaults);
       if (error || !next) { note('warn', 'That archive could not be read, so nothing was changed. Download keeps it as a file.'); break; }
       if (!Store.snapshot(state, `Restoring the copy from before ${entry.to}`)) break;   // render() shows why
       state = next;
+      openPlanDay(day);
       save();
       note('info', `Restored the copy from before ${entry.to}, taken ${when(entry.t)}. What was on screen is in Backups.`);
       break;
@@ -4881,9 +5074,9 @@ const partWords = (parts, ticked) => [
 ].filter(Boolean);
 
 function templateQuestion(t, parts) {
-  const now = state.routes.length;
+  const now = dayRoutes().length;
   const n = t.routes.length;
-  const { matched, unmatched } = templateLoad(t, parts, state.routes);
+  const { matched, unmatched } = templateLoad(t, parts, dayRoutes());
   const taken = partWords(parts, true);
   const kept = partWords(parts, false);
   const short = taken.filter((w) => w !== 'rounds');
@@ -4922,10 +5115,11 @@ function askTemplate(t) {
 }
 
 function applyImport(text, source) {
-  const { state: incoming, error, repaired } = Store.parseImport(text, defaults);
+  const { state: incoming, error, repaired, day } = Store.parseImport(text, defaults);
   if (error) { note('warn', error); render(); return; }
   if (!Store.snapshot(state, `Importing ${source}`)) { render(); return; }   // the warning says why
   state = incoming;
+  openPlanDay(day);
   save();
   note('info', `Loaded ${incoming.routes.length} routes and ${incoming.cars.length} cars from ${source}.${repaired && repaired.length ? ' Some entries needed repairing.' : ''}`);
 }
@@ -4973,17 +5167,14 @@ document.addEventListener('click', (e) => {
     // browser could not read, on the very click (the Data tab) the warning
     // sends you to.
     case 'tab': tab = b.dataset.tab; render(); return;
-    // Keep: the old date back wherever the moved one went. On its own path,
-    // because the shared save below would see the date change and write this
-    // browser even when the move never reached it.
+    // Keep: the passed day open again. The open day is this browser's, so
+    // nothing in the plan changes and nothing is saved.
     case 'keep-date': {
       const m = dateMove;
       dropKeep();
-      if (!m || state !== m.plan || state.date !== m.to) { render(); return; }
-      state.date = m.from;
-      note('info', `Kept ${dayLabel(m.from)}. That day has passed, so the date moves again the next time the app is opened.`);
-      if (m.saved) save();
-      else if (m.inFile && typeof Store.saveFile === 'function') Store.saveFile(state);
+      if (!m || state !== m.plan || openDay !== m.to) { render(); return; }
+      setOpenDay(m.from);
+      note('info', `Kept ${dayLabel(m.from)} open. That day has passed, so the next working day opens again the next time the app is opened.`);
       render();
       return;
     }
@@ -5014,10 +5205,18 @@ document.addEventListener('click', (e) => {
       return;
     }
     case 'print': doPrint(); return;
-    case 'up': if (i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]]; break;
-    case 'down': if (i >= 0 && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]]; break;
+    // A route moves past the next route of its own day: the others are not
+    // on screen, and stepping over one of them would look like nothing.
+    case 'up': case 'down': {
+      const step = act === 'up' ? -1 : 1;
+      let j = i + step;
+      if (kind === 'route') while (j >= 0 && j < list.length && list[j].date !== list[i].date) j += step;
+      if (j >= 0 && j < list.length) [list[j], list[i]] = [list[i], list[j]];
+      break;
+    }
     case 'toggle': list[i][b.dataset.field] = !list[i][b.dataset.field]; break;
     case 'setLabel': list[i][tagField(kind)] = b.dataset.label; break;
+    case 'set-type': if (CAR_TYPE[b.dataset.type]) list[i].type = b.dataset.type; break;
     // The rail's quick tag: the same tag the Drivers, Cars and Positions tabs
     // set with their chips, reached without leaving the plan.
     case 'tag':
@@ -5088,32 +5287,53 @@ document.addEventListener('click', (e) => {
     // « ‹ › »: a month or a day either way, as if typed; the focus stays on the
     // button, so it can be pressed again.
     case 'date-step':
-      putDate(stepDate(state.date, b.dataset.unit, Number(b.dataset.by)));
+      putDate(stepDate(openDay, b.dataset.unit, Number(b.dataset.by)));
       return;
+    // A card in the day strip: that day, opened as a typed date opens it.
+    case 'open-day':
+      if (openDayByHand(b.dataset.day)) dropKeep();
+      if (e.detail === 0) refocus = `#dayStrip [data-day="${CSS.escape(b.dataset.day)}"]`;
+      break;
+    case 'strip-step':
+      if (openDayByHand(stepDate(openDay, 'day', Number(b.dataset.by) || 0))) dropKeep();
+      if (e.detail === 0) refocus = `#dayStrip [data-act="strip-step"][data-by="${Number(b.dataset.by) < 0 ? -1 : 1}"]`;
+      break;
+    // A day with nothing planned, started: from its template, from another
+    // day's plan (a copy, with ids of its own), or the route names alone.
+    case 'start-day': {
+      if (dayRoutes().length) { render(); return; }   // started meanwhile (the other manager)
+      const from = b.dataset.from;
+      let next = null;
+      if (from === 'template') {
+        const t = byId(state.templates, b.dataset.id);
+        if (t && t.routes.length) next = templateLoad(t, allParts(), []).routes;
+      } else if (from === 'day' && parseDay(b.dataset.day)) {
+        next = dayRoutes(b.dataset.day).map((r) => ({ ...r, id: uid() }));
+      } else if (from === 'empty') next = emptyRoutes(nearestPlanned(openDay));
+      if (!next || !next.length) { render(); return; }
+      putDayRoutes(next);
+      if (e.detail === 0) refocus = '#tab-plan [data-act="add-route"]';
+      break;
+    }
     case 'set-tomorrow': {
-      const was = state.date;
-      state.date = nextWorkingDay();
-      if (state.date !== was) loadDayCrew();
+      openDayByHand(nextWorkingDay());
       dropKeep();
       if (e.detail === 0) refocus = '#date';
       break;
     }
+    // The open day only: every other day's plan is left as it is, and the
+    // day stays open.
     case 'clear-day':
       if (!confirmTwice('clear', e.detail === 0)) return;
       if (!Store.snapshot(state, 'Clearing the day')) break;
-      state.routes.forEach((r) => { r.driver = ''; r.carId = ''; r.positionId = ''; r.round = ''; r.highlight = false; });
-      state.date = nextWorkingDay();
-      // The same plan object and the moved date again, so Keep would not see
-      // it is stale: it goes explicitly, or it could write a passed date
-      // over the day just cleared.
-      dropKeep();
+      dayRoutes().forEach((r) => { r.driver = ''; r.carId = ''; r.positionId = ''; r.round = ''; r.highlight = false; });
       break;
     // A blank route beside the one clicked. Directly above it, the clicked
     // row keeps its gap, so deleting the new row later never takes a gap
     // with it. No name: a route put in mid-list is not "the highest + 1".
     // The caret goes to its name box, since a name is typed next.
     case 'insert-route': {
-      const r = newRoute('');
+      const r = newRoute('', false, list[i].date);
       state.routes.splice(b.dataset.where === 'below' ? i + 1 : i, 0, r);
       refocus = `#tab-plan [data-kind="route"][data-id="${CSS.escape(r.id)}"][data-field="name"]`;
       break;
@@ -5172,8 +5392,8 @@ document.addEventListener('click', (e) => {
       return;
     }
     case 'add-route': {
-      const nums = state.routes.map((r) => parseInt(r.name, 10)).filter(Number.isFinite);
-      state.routes.push(newRoute(String(nums.length ? Math.max(...nums) + 1 : 1)));
+      const nums = dayRoutes().map((r) => parseInt(r.name, 10)).filter(Number.isFinite);
+      putDayRoutes([...dayRoutes(), newRoute(String(nums.length ? Math.max(...nums) + 1 : 1))]);
       break;
     }
     case 'add-car':
@@ -5181,7 +5401,7 @@ document.addEventListener('click', (e) => {
         // Folded, like every other match in the app: a reg that came in from
         // a share code or an imported file in lower case is the same car, and
         // adding it again would put one lorry on the fleet twice.
-        if (!state.cars.some((c) => fold(c.reg) === fold(reg))) state.cars.push({ id: uid(), reg, labelId: '', note: '' });
+        if (!state.cars.some((c) => fold(c.reg) === fold(reg))) state.cars.push(newCar(reg));
       }))) return;
       break;
     case 'add-driver':
@@ -5237,12 +5457,12 @@ document.addEventListener('click', (e) => {
       const parts = notices.find((n) => n.parts && n.offer?.id === id)?.parts || allParts();
       const taken = partWords(parts, true);
       if (!parts.routes && !taken.length) return;
-      const done = templateLoad(t, parts, state.routes);
+      const done = templateLoad(t, parts, dayRoutes());
       if (!Store.snapshot(state, `Loading the ${t.name} template`)) break;
-      state.routes = done.routes;
+      putDayRoutes(done.routes);
       dropOffers();
       note('info', parts.routes
-        ? `Loaded the ${t.name} template: ${plural(state.routes.length, 'route')}${taken.length ? `, with their ${andList(taken)}` : ''}. The plan as it was is in Backups.`
+        ? `Loaded the ${t.name} template: ${plural(dayRoutes().length, 'route')}${taken.length ? `, with their ${andList(taken)}` : ''}. The plan as it was is in Backups.`
         : `Put in the ${t.name} template's ${andList(taken)} on ${plural(done.matched, 'route')}. The plan as it was is in Backups.`);
       break;
     }
@@ -5361,7 +5581,7 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'add-position':
-      if (!addFromInput('#newPos', (name) => state.positions.push({ id: uid(), name, multi: false, labelId: '', note: '' }))) return;
+      if (!addFromInput('#newPos', (name) => state.positions.push({ ...newPosition(name), noLift: false }))) return;
       break;
     case 'add-label':
       if (!addFromInput('#newLabel', (name) => state.labels.push({ id: uid(), name, color: $('#newLabelColor').value, onSheet: false }))) return;
@@ -5513,12 +5733,18 @@ function focusPick() {
 function pickChoices(r, at) {
   if (picking.field === 'carId') {
     const { cars } = usage();
-    return [...state.cars].sort((a, b) => collate(a.reg, b.reg)).map((c) => {
+    // Grouped by type, lift trucks first, A to Z within each. A lift truck
+    // says when this route's spot is ticked No lift trucks, before it is
+    // picked.
+    const pos = byId(state.positions, r.positionId);
+    const rank = (c) => TYPE_ORDER.indexOf(carType(c));
+    return [...state.cars].sort((a, b) => rank(a) - rank(b) || collate(a.reg, b.reg)).map((c) => {
       const lab = byId(state.labels, c.labelId);
       const others = elsewhere(cars[c.id], at);
       const on = c.id === r.carId;
-      const notes = [lab && esc(labelName(lab)), others.length && `Route ${routeNames(others)}`].filter(Boolean);
-      return { value: c.id, text: c.reg, on, flag: notes.length > 0, dot: lab && colour(lab.color),
+      const lift = isLift(c) && pos && pos.noLift === true;
+      const notes = [lab && esc(labelName(lab)), others.length && `Route ${routeNames(others)}`, lift && `No lift trucks at ${esc(pos.name)}`].filter(Boolean);
+      return { value: c.id, text: c.reg, on, flag: notes.length > 0, dot: lab && colour(lab.color), group: carType(c), lift,
         note: notes.join(' · ') || (on ? 'This route' : 'Free') };
     });
   }
@@ -5540,14 +5766,15 @@ function pickChoices(r, at) {
 function renderPicker() {
   const box = $('#picker');
   const anchor = pickAnchor();
-  const at = picking ? state.routes.findIndex((r) => r.id === picking.routeId) : -1;
+  const day = dayRoutes();
+  const at = picking ? day.findIndex((r) => r.id === picking.routeId) : -1;
   if (!picking || !anchor || at < 0 || tab !== 'plan') {
     picking = null;
     box.hidden = true;
     box.innerHTML = '';
     return;
   }
-  const r = state.routes[at];
+  const r = day[at];
   const car = picking.field === 'carId';
   const choices = pickChoices(r, at);
   // A driver's box is free text, so the grid only earns its space while it
@@ -5560,10 +5787,12 @@ function renderPicker() {
     return;
   }
   const kept = box.contains(document.activeElement) ? document.activeElement.dataset.pick : undefined;
-  const cells = choices.map((c) => `<button type="button" class="pick${c.on ? ' on' : ''}${c.flag ? ' flag' : ''}${c.away ? ' away' : ''}"
+  const cells = choices.map((c, i) => (c.group && c.group !== choices[i - 1]?.group
+    ? `<div class="pick-group">${typeIcon(c.group)}<span>${CAR_TYPE[c.group].name}s</span></div>` : '')
+    + `<button type="button" class="pick${c.on ? ' on' : ''}${c.flag ? ' flag' : ''}${c.away ? ' away' : ''}"
       data-pick="${esc(c.value)}" aria-pressed="${c.on}" title="${esc(c.text)}">
       <span class="pick-name">${esc(c.text)}</span>
-      <span class="pick-note">${c.dot ? `<span class="dot" style="--c:${esc(c.dot)}"></span>` : ''}${c.note}</span>
+      <span class="pick-note">${c.lift ? cautionIcon() : ''}${c.dot ? `<span class="dot" style="--c:${esc(c.dot)}"></span>` : ''}${c.note}</span>
     </button>`).join('');
   const set = car ? r.carId : r.driver;
   box.innerHTML = `<div class="picker-head">
@@ -5571,7 +5800,7 @@ function renderPicker() {
       ${set ? `<button type="button" class="btn" data-pick="">${car ? 'No car' : 'Clear'}</button>` : ''}
     </div>
     ${cells
-      ? `<div class="picker-grid" role="group" aria-label="${car ? 'Cars' : 'Drivers'}, A to Z">${cells}</div>`
+      ? `<div class="picker-grid" role="group" aria-label="${car ? 'Cars by type, A to Z in each' : 'Drivers, A to Z'}">${cells}</div>`
       : '<p class="picker-empty">No cars yet. Add registrations in the panel on the right, or on the Cars tab.</p>'}`;
   box.hidden = false;
   placePicker();
@@ -6091,7 +6320,7 @@ document.addEventListener('change', async (e) => {
   // under it waits for a press under way to be released: leaving the box by
   // pressing Set to tomorrow changed the line's words between the press and
   // the release, the button moved along, and the click went nowhere.
-  if (e.target.id === 'date') { e.target.value = dmyOf(state.date); if (pressing) lineAfterPress = true; else drawDateLine(); return; }
+  if (e.target.id === 'date') { e.target.value = dmyOf(openDay); if (pressing) lineAfterPress = true; else drawDateLine(); return; }
   // A day picked from the calendar goes in as if typed, so it takes exactly
   // the path a typed date does.
   if (e.target.id === 'datePick') {
@@ -6134,7 +6363,7 @@ const SHARE_ACTS = new Set(['share-make', 'share-link', 'share-read', 'share-app
 const ROOM_ACTS = new Set(['room-create', 'room-copy', 'room-take', 'room-retake', 'room-putback', 'room-dismiss', 'room-notnow', 'room-push', 'room-look', 'room-look-close', 'room-restore', 'room-leave',
   'room-review-send', 'room-review-keep', 'room-review-look', 'room-review-close']);
 // The acts that act on one item out of a list, and so need to find it first.
-const ITEM_ACTS = new Set(['up', 'down', 'toggle', 'setLabel', 'del', 'ask-template', 'load-template', 'peek-template', 'group-member', 'apply-group', 'group-empty', 'tag', 'set-tag', 'add-tag', 'crew-day', 'insert-route', 'clear-route', 'take-off', 'put-on', 'move-pos', 'resave-template']);
+const ITEM_ACTS = new Set(['up', 'down', 'toggle', 'setLabel', 'set-type', 'del', 'ask-template', 'load-template', 'peek-template', 'group-member', 'apply-group', 'group-empty', 'tag', 'set-tag', 'add-tag', 'crew-day', 'insert-route', 'clear-route', 'take-off', 'put-on', 'move-pos', 'resave-template']);
 const DATA_ACTS = new Set(['link-file', 'reconnect-file', 'file-keep-file', 'file-keep-screen', 'file-overwrite', 'unlink-file', 'open-file', 'export', 'import', 'restore', 'archive-restore', 'archive-download', 'dismiss']);
 
 /* The top bar sticks, and anything the browser scrolls into view — a field
@@ -6225,13 +6454,17 @@ async function start() {
   // with a cached store.js from before, and a missing function here would
   // stop start() before it ever draws the saved plan.
   } else if (typeof Store.checkFileAtStart === 'function') await Store.checkFileAtStart(state, defaults);
+  // The day to open: an older plan's own date, as it opened before dated
+  // routes; else the day this browser had open; else the next working day.
+  const oldDay = typeof Store.loadedDay === 'function' ? Store.loadedDay() : null;
+  if (oldDay) setOpenDay(oldDay);
   noteFileHold();
   notices = notices.concat(Store.takeNotices());
   Store.dailySnapshot(state);
   // Step 6: a passed date moves to the next working day, in memory. In a try
   // of its own: whatever goes wrong, the plan is drawn as it was saved.
-  const savedDate = state.date;
-  try { moveDateOnOpen(); } catch (e) { state.date = savedDate; dropKeep(); console.warn('date move skipped', e); }
+  const savedDate = openDay;
+  try { moveDateOnOpen(); } catch (e) { openDay = savedDate; dropKeep(); console.warn('date move skipped', e); }
   // An offer, never an application: it only ever adds a notice with a button
   // in it. (Templates no longer offer themselves on their day: owner,
   // 2026-10-01. A template's saved day stays in the plan, unused.)

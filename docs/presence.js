@@ -9,7 +9,10 @@
    clicking into a row someone else is in only shows a quiet note.
 
    The message (sealed as kind `presence` by the app, see roomSendPresence):
-     { schema, who: { id, name, color }, tab, at: { kind, id, field } | null, t, bye? }
+     { schema, who: { id, name, color }, tab, at: { kind, id, field } | null, t, day?, bye? }
+   `day` (from 0.19.0) is the day the sender has open, YYYY-MM-DD: each
+   manager can sit on a different day, and the marks show only between two
+   on the same one. A message without it (an older copy) marks as before.
    `who.id` is random per browser and kept, so a manager's own tabs are one person
    and never mark each other.
    `color` is a key of PALETTE below, never a colour value: the colours
@@ -17,7 +20,8 @@
 
    The app calls, and nothing else of the app is touched from here:
      Presence.attach(api)     once at start; api = { live() -> bool,
-                              send(plain) -> Promise<bool>, rerender() }
+                              send(plain) -> Promise<bool>, rerender(),
+                              day() -> 'YYYY-MM-DD' (optional) }
      Presence.receive(plain)  each presence message the room delivers, opened
      Presence.decorate()      after every render(), to put the marks back
      Presence.settingsHtml()  -> html for the Shared plan card: name and colour
@@ -101,11 +105,14 @@ const Presence = (() => {
   let sendTimer = null;
   let forced = false;
   let lastTab = null;
+  let lastDay = null;
   let lastAt = null;
   let wasLive = false;
 
   const isLive = () => { try { return !!api && !!api.live(); } catch { return false; } };
   const currentTab = () => document.querySelector('.tabs [data-act="tab"].active')?.dataset.tab || null;
+  const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  const myDay = () => { try { const d = api && typeof api.day === 'function' ? api.day() : null; return DAY.test(String(d)) ? d : null; } catch { return null; } };
   // Where the focus is, as the plan names it: the box (kind, id and field),
   // or the row or card it is in. A row's own grid, tag menu or right-click
   // menu is still that row. Anything else (the Data tab's cards, a dialog,
@@ -133,9 +140,10 @@ const Presence = (() => {
     tab: currentTab(),
     at: whereAt(),
     t: Date.now(),
+    ...(myDay() ? { day: myDay() } : {}),
     ...extra,
   });
-  const saying = (m) => JSON.stringify([m.who.name, m.who.color, m.tab, m.at]);
+  const saying = (m) => JSON.stringify([m.who.name, m.who.color, m.tab, m.at, m.day || null]);
 
   // A move, a tab, a name: sent once the focus has settled (a redraw takes it
   // away and puts it back within the same task), never more often than
@@ -210,6 +218,7 @@ const Presence = (() => {
         color: KEYS.includes(who.color) ? who.color : colourOf(id),
         tab: tab && tabLabel(tab) ? tab : null,
         at: placeOf(plain.at),
+        day: DAY.test(String(plain.day)) ? plain.day : null,
         heard: Date.now(),
       });
       // Someone new hears where this browser is now, not in 20 s.
@@ -318,6 +327,8 @@ const Presence = (() => {
   function decorate() {
     const t = currentTab();
     if (t !== lastTab) { lastTab = t; queue(); }
+    const day = myDay();
+    if (day !== lastDay) { lastDay = day; queue(); }
     unmark();
     if (!others.size || !isLive()) return;
     // Who is in each row, the one heard from last first: their colour.
@@ -325,6 +336,8 @@ const Presence = (() => {
     const people = [...others.values()].sort((x, y) => y.heard - x.heard);
     for (const p of people) {
       if (!p.at) continue;
+      // On another day: not in any row or box on this screen.
+      if (p.day && day && p.day !== day) continue;
       const controls = controlsOf(p.at);
       for (const r of rowsOf(p.at, controls)) {
         if (!inRow.has(r)) inRow.set(r, []);

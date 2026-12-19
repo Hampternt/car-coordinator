@@ -487,7 +487,7 @@ const Sync = (() => {
 
   /* ---------- what taking a shared plan changes ---------- */
 
-  // joinPreview(local, shared) -> {date, routes, cars, drivers, templates, onlyHere}
+  // joinPreview(local, shared) -> {date, days, routes, cars, drivers, templates, onlyHere}
   //   For the offer to take a shared plan (or restore a version): what the
   //   other plan holds, and what exists only in `local` and so stays behind,
   //   in the Backup taken first. Matched the way share.js matches, on what a
@@ -508,6 +508,9 @@ const Sync = (() => {
     };
     return {
       date: shared && typeof shared.date === 'string' ? shared.date : '',
+      // The days it has plans for, oldest first: each route's own date, or the
+      // plan-wide one of a plan from before routes carried dates.
+      days: [...new Set(list(shared, 'routes').map((r) => (r && typeof r.date === 'string' ? r.date : shared && typeof shared.date === 'string' ? shared.date : '')).filter(Boolean))].sort(),
       routes: list(shared, 'routes').length,
       cars: list(shared, 'cars').length,
       drivers: list(shared, 'drivers').length,

@@ -43,7 +43,10 @@ const handOver = (plan) => {
     }),
   });
 };
-const dev = JSON.parse(await read('scripts/fixtures/dev-data.json'));
+// The fixture's day plan: its own date's routes (a route dated another day
+// is that day's plan, and not on this map).
+const devAll = JSON.parse(await read('scripts/fixtures/dev-data.json'));
+const dev = { ...devAll, routes: devAll.routes.filter((r) => !r.date || r.date === devAll.date) };
 const boxText = (b) => [b.title, b.status?.text, b.multi && 'Many cars', b.twin, ...b.groups.flatMap((g) => [g.heading, g.tag, ...g.lines.map((l) => l.text + (l.clash ? ' *' : ''))])].filter(Boolean);
 
 // --- the fixture ---

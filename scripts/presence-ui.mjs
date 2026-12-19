@@ -59,7 +59,9 @@ const unseal = (secret, kind, body) => {
 };
 
 // Made-up plans: dev-data.json is the repo's invented fleet.
-const DEV = await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8');
+// Its days moved to the same weekdays in 2099: a passed day would open the
+// next working day, with nothing on it.
+const DEV = (await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8')).replaceAll('2026-12-21', '2099-12-21').replaceAll('2026-12-22', '2099-12-22');
 const ROUTED = 'ws://127.0.0.1:9';   // the fake relay's address; nothing listens there
 const relay = fakeRelay();
 const BASE_SEED = { 'carcoord:pref:seenUpdate': VERSION, 'carcoord:pref:infoHint': 'done' };

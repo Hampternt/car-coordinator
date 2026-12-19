@@ -6,13 +6,40 @@ const Store = (() => {
   const KEY = 'carcoord:v1';
   const BACKUP_KEY = 'carcoord:backups';
   const MAX_BACKUPS = 12;
-  const SCHEMA = 6;
+  const SCHEMA = 7;
   const FILE_DEBOUNCE = 800;
 
   const uid = () => Math.random().toString(36).slice(2, 10);
   const str = (v, fallback = '') => (typeof v === 'string' ? v : fallback);
   const bool = (v) => v === true;
   const hex = (v) => (/^#[0-9a-f]{6}$/i.test(str(v)) ? v : '#c62828');
+  // A real day, YYYY-MM-DD: the string has to come back out of Date exactly,
+  // which rejects 2026-02-30.
+  const isDay = (v) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str(v));
+    if (!m) return false;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+    return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
+  };
+
+  // What a car is, drawn as a small icon wherever it appears. A car saved
+  // before types existed is a van: the owner sets the rest on the Cars tab.
+  const CAR_TYPES = ['lift', 'van', 'pickup', 'car'];
+  // The spots a lift truck is warned about until their owner says otherwise:
+  // Spot 1, Spot 2 and Spot 3, read ignoring case and spaces.
+  const startsNoLift = (name) => /^spot[123]$/.test(str(name).replace(/\s+/g, '').toLowerCase());
+
+  /* The day this browser has open: the day plan is the routes dated it. Kept
+     here as well as under carcoord:pref:openDay, so normalise can give a route
+     with no day the one on screen. `keep` writes the pref; a day moved on open
+     is not written until the leader chooses it. */
+  let openDay = null;
+  const getOpenDay = () => openDay || (isDay(pref('openDay')) ? pref('openDay') : null);
+  function setOpenDay(day, keep = true) {
+    if (!isDay(day)) return false;
+    openDay = day;
+    return keep ? setPref('openDay', day) : true;
+  }
 
   // The driver tags every plan starts with: a new install's, and the ones the
   // move-over to schema 6 adds. A new install's get fresh ids; see normalise
@@ -81,21 +108,38 @@ const Store = (() => {
 
     const cars = arr(raw.cars, 'cars')
       .filter((c) => c && typeof c === 'object')
-      .map((c) => ({ id: str(c.id) || uid(), reg: str(c.reg), labelId: str(c.labelId), note: str(c.note) }))
+      .map((c) => ({ id: str(c.id) || uid(), reg: str(c.reg), labelId: str(c.labelId), note: str(c.note), type: CAR_TYPES.includes(c.type) ? c.type : 'van' }))
       .filter((c) => c.reg);
 
     const positions = arr(raw.positions, 'positions')
       .filter((p) => p && typeof p === 'object')
-      .map((p) => ({ id: str(p.id) || uid(), name: str(p.name), multi: bool(p.multi), labelId: str(p.labelId), note: str(p.note) }))
+      .map((p) => ({
+        id: str(p.id) || uid(), name: str(p.name), multi: bool(p.multi), labelId: str(p.labelId), note: str(p.note),
+        // A position saved before the tick existed starts ticked when it reads
+        // as Spot 1 to 3; every one saved since carries its own answer.
+        noLift: p.noLift === undefined ? startsNoLift(p.name) : bool(p.noLift),
+      }))
       .filter((p) => p.name);
 
+    // Every route carries the day it is planned for. Up to schema 6 the plan
+    // had one date of its own, so a route without a day takes that date: the
+    // plan opens on its own day, as it was. Failing that, the day on screen.
+    // A day that is there but is not a real day is said once, not per route.
+    const planDay = isDay(raw.date) ? raw.date : null;
+    const fallbackDay = planDay || getOpenDay() || localDay(new Date());
+    let badDays = 0;
     const routes = arr(raw.routes, 'routes')
       .filter((r) => r && typeof r === 'object')
-      .map((r) => ({
-        id: str(r.id) || uid(), name: str(r.name), driver: str(r.driver),
-        carId: str(r.carId), positionId: str(r.positionId), round: str(r.round),
-        highlight: bool(r.highlight), gapBefore: bool(r.gapBefore),
-      }));
+      .map((r) => {
+        if (r.date !== undefined && !isDay(r.date)) badDays++;
+        return {
+          id: str(r.id) || uid(), name: str(r.name), driver: str(r.driver),
+          carId: str(r.carId), positionId: str(r.positionId), round: str(r.round),
+          highlight: bool(r.highlight), gapBefore: bool(r.gapBefore),
+          date: isDay(r.date) ? r.date : fallbackDay,
+        };
+      });
+    if (badDays) repaired.push(`${badDays === 1 ? 'a route was' : `${badDays} routes were`} not on a real day, so ${badDays === 1 ? 'it is' : 'they are'} on ${fallbackDay} now`);
 
     // A driver's tags are a list of their own: Sick and Holiday mean nothing
     // on a car, Workshop nothing on a driver. Up to schema 5 drivers wore the
@@ -222,14 +266,14 @@ const Store = (() => {
       if (lost.position) repaired.push(gone(lost.position, 'position'));
     }
 
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(str(raw.date)) ? raw.date : defaults().date;
-    if (date !== raw.date && raw.date !== undefined) repaired.push('date was not a valid day');
+    if (raw.date !== undefined && !planDay) repaired.push('date was not a valid day');
     // The QR code is gone from the sheet, but the field stays, fixed off:
     // every build from v0.1.0 to 0.3.0 reads a missing qrOnSheet as on, so
     // dropping it would turn the QR back on in every older copy.
     const qrOnSheet = false;
 
-    return { state: { schemaVersion: SCHEMA, date, qrOnSheet, positions, labels, cars, routes, drivers, driverTags, driverGroups, templates, weekdayTemplates: true }, repaired, usable: true };
+    // `day`: the old plan-wide date, so whoever loads it can open that day.
+    return { state: { schemaVersion: SCHEMA, qrOnSheet, positions, labels, cars, routes, drivers, driverTags, driverGroups, templates, weekdayTemplates: true }, repaired, usable: true, day: planDay };
   }
 
   /* ---------- versioning ---------- */
@@ -266,6 +310,14 @@ const Store = (() => {
     // the list over. The bump is for an older build meeting a v6 plan: it
     // knows no tagId, so its drivers show no tag and lose it on its next save,
     // and the v > SCHEMA branch above says so first.
+    //
+    // v7 is dated plans and car types: every route carries its own date (the
+    // plan-wide one goes, and becomes the day this browser has open), a car
+    // its type, a position its No lift trucks tick. normalise moves an older
+    // plan over: its routes take its date, its cars are vans, and Spot 1 to 3
+    // start ticked. An older build meeting a v7 plan shows every day's routes
+    // at once and drops the types and ticks on its next save; the v > SCHEMA
+    // branch above says so first.
     return normalise(raw, defaults);
   }
 
@@ -299,6 +351,8 @@ const Store = (() => {
   let localText = null;
   let trouble = false;
   let appVersion = null;
+  // The old plan-wide date of what this load found, when it was an older plan.
+  let loadDay = null;
 
   function readLocal(defaults) {
     let raw = null;
@@ -306,8 +360,9 @@ const Store = (() => {
     let unreadable = false;
     try { text = localStorage.getItem(KEY); raw = JSON.parse(text); } catch { unreadable = true; }
     localText = text;
-    const { state, repaired, usable } = migrate(raw, defaults);
+    const { state, repaired, usable, day } = migrate(raw, defaults);
     localUsable = usable;
+    loadDay = day || null;
     trouble = !!raw && typeof raw === 'object' && (Number(raw.schemaVersion) || 0) > SCHEMA;
     if (unreadable || (!usable && text !== null)) {
       trouble = true;
@@ -688,7 +743,7 @@ const Store = (() => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `car-coordinator-${state.date || 'data'}.json`;
+    a.download = `car-coordinator-${getOpenDay() || 'data'}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -701,8 +756,8 @@ const Store = (() => {
     if (!raw || typeof raw !== 'object' || (!Array.isArray(raw.routes) && !Array.isArray(raw.cars))) {
       return { error: 'That file does not look like Car Coordinator data — no routes or cars in it.' };
     }
-    const { state, repaired } = migrate(raw, defaults);
-    return { state, repaired };
+    const { state, repaired, day } = migrate(raw, defaults);
+    return { state, repaired, day };
   }
 
   /* ---------- startup ---------- */
@@ -736,6 +791,7 @@ const Store = (() => {
     const found = await readFileState(defaults);
     file.hold = found.kind ? { kind: found.kind } : null;
     if (found.state || !found.kind) clearCheck();
+    if (found.state) loadDay = found.raw && isDay(found.raw.date) ? found.raw.date : null;
     return found.state || null;
   }
 
@@ -788,13 +844,14 @@ const Store = (() => {
   const hasUsableLocalData = () => localUsable;
   const savedText = () => localText;
   const loadTrouble = () => trouble;
+  const loadedDay = () => loadDay;
 
   window.addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 
   return {
-    SCHEMA, readyTags, weekdayTemplates, weekdayOf, init, recoverFromFile, checkFileAtStart, hasUsableLocalData, savedText, loadTrouble,
-    pref, setPref,
+    SCHEMA, CAR_TYPES, readyTags, weekdayTemplates, weekdayOf, init, recoverFromFile, checkFileAtStart, hasUsableLocalData, savedText, loadTrouble,
+    pref, setPref, isDay, startsNoLift, openDay: getOpenDay, setOpenDay, loadedDay,
     // Returns whether this browser took it, as writeLocal says.
     save(state) { const ok = writeLocal(state); queueFileWrite(state); return ok; },
     // This browser only, leaving the file as it is until the next real change.

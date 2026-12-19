@@ -80,12 +80,14 @@ const ParkingMap = (() => {
     const firstNamed = (name) => positions.findIndex((p, i) => !skip.has(i) && !claimed.has(i) && fold(p.name) === fold(name));
 
     const box = (key, looksFor, i, gate = false) => {
-      const b = { key, gate, looksFor, title: looksFor, position: null, status: null, multi: false, twin: '', groups: [], red: false, free: false };
+      const b = { key, gate, looksFor, title: looksFor, position: null, status: null, multi: false, twin: '', groups: [], red: false, free: false, lift: false };
       if (i < 0) return b;
       const p = positions[i];
       claimed.set(i, b);
       Object.assign(b, {
         title: String(p.name).trim(), position: { id: p.id, name: p.name }, status: status(p), multi: p.multi === true, groups: groups(i),
+        // A lift truck stands here though the spot is ticked No lift trucks.
+        lift: p.liftWarn === true,
       });
       b.red = b.groups.some((g) => g.clash);
       return b;
@@ -106,7 +108,7 @@ const ParkingMap = (() => {
       others.push({
         title: String(p.name ?? '').trim() || 'A position with no name',
         position: { id: p.id, name: p.name },
-        status: status(p), multi: p.multi === true, groups: gs, red: gs.some((g) => g.clash),
+        status: status(p), multi: p.multi === true, groups: gs, red: gs.some((g) => g.clash), lift: p.liftWarn === true,
         also: twinOf ? `Also called ${twinOf.title}; the map shows the first one.` : '',
       });
     });
@@ -125,6 +127,7 @@ const ParkingMap = (() => {
   const parts = (x) => [
     x.status ? `<div class="parking-status">${dot(x.status.color)}${esc(x.status.text)}</div>` : '',
     x.multi ? '<div class="parking-caption">Many cars</div>' : '',
+    x.lift ? '<div class="parking-tag parking-lift-tag">Lift truck, marked No lift trucks</div>' : '',
     x.twin ? `<div class="parking-twin">${esc(x.twin)}</div>` : '',
     x.also ? `<div class="parking-twin">${esc(x.also)}</div>` : '',
     ...x.groups.map((g) => [
@@ -137,7 +140,7 @@ const ParkingMap = (() => {
 
   function drawing(m) {
     const boxes = m.boxes.map((b) => {
-      const cls = ['parking-box', `parking-${b.key}`, b.red && 'parking-red', !b.position && 'parking-none'].filter(Boolean).join(' ');
+      const cls = ['parking-box', `parking-${b.key}`, b.red && 'parking-red', b.lift && 'parking-lift', !b.position && 'parking-none'].filter(Boolean).join(' ');
       return `<div class="${cls}"${b.position ? ` data-position="${esc(b.position.id)}"` : ''}>
         <div class="parking-title">${esc(b.title)}</div>${b.gate ? '<div class="parking-caption">Gate</div>' : ''}
         ${b.position ? parts(b) : `<div class="parking-empty-text">No position named ${esc(b.looksFor)}</div>`}
@@ -156,7 +159,7 @@ const ParkingMap = (() => {
   function others(m) {
     if (!m.others.length) return '';
     return `<div class="parking-others"><div class="parking-others-head">Not on the map</div>
-      <ul class="parking-list">${m.others.map((o) => `<li class="parking-item${o.red ? ' parking-red' : ''}">
+      <ul class="parking-list">${m.others.map((o) => `<li class="parking-item${o.red ? ' parking-red' : ''}${o.lift ? ' parking-lift' : ''}">
         <div class="parking-title">${esc(o.title)}</div>${parts(o)}</li>`).join('')}</ul></div>`;
   }
 

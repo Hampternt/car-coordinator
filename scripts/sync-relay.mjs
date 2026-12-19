@@ -30,7 +30,7 @@ if (build.status !== 0) { console.error('sync-relay: the relay did not build'); 
 const BINARY = join(ROOT, 'relay', 'target', 'debug', 'carsync-relay');
 
 const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
-const DEV = await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8');
+const DEV = (await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8')).replaceAll('2026-12-21', '2099-12-21').replaceAll('2026-12-22', '2099-12-22');
 
 const failures = [];
 const check = (name, ok, detail = '') => {
