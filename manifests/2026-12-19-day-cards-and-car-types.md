@@ -252,13 +252,17 @@ Load the test data: on the Data tab, **Import** `scripts/fixtures/dev-data.json`
   says "No lift trucks at ⟨spot⟩" before it is picked. Never blocks.
 - **Shared plan (`docs/sync.js`, `docs/presence.js`, `roomPatch`).** Dated
   routes travel as ordinary route fields; undated routes arriving from a room
-  are stamped with the plan's date (or the open day) and the plan-wide date
-  is deleted once. The join/Look first preview says "has plans for N days,
+  are stamped only with the plan's own real date (never a browser's open
+  day), and the plan-wide date goes. A room base kept by an older build is
+  moved over to schema 7 before the replica is built, so the move's
+  defaults are never sent as edits over the other PC's. Take and Restore
+  list the days only this PC has planned among what stays in the Backup. The join/Look first preview says "has plans for N days,
   A to B". Presence carries `day`; marks show only when both are on the
   same day. Each PC stays on its own day.
 - **Share codes (`docs/share.js`).** A code carries the open day only, plus
   the types of its non-van cars and the ticks of the spots it uses; loading
-  replaces only that day's routes.
+  replaces only that day's routes. A code's day counts only when the
+  calendar has it.
 - **Help and release.** The date's ⓘ text describes the cards; 0.19.0 entry
   in `docs/updates.js` and the six version places moved.
 - **Tests.** smoke: the strip, token, today, weekend, size and labels;
@@ -285,7 +289,7 @@ npm test (versions, map, sync, sync-relay, sync-ui, presence-ui, smoke, breadify
   sync-ui checks passed · presence-ui checks passed
   smoke: all checks passed (3 groups skipped: this browser crashes reading back a stored file handle)
   breadify: all passed
-  2632 ok, 0 FAIL, exit 0
+  2639 ok, 0 FAIL, exit 0 (rerun after the review fixes, 6ef3580)
 npm run screens: no console errors, 4 warnings raised and asserted (exit 0)
 npm run upgrade -- <origin/main extracted>: upgrade check passed: 0.18.0 to 0.19.0 (71 ok, exit 0)
 ```
@@ -296,9 +300,10 @@ npm run upgrade -- <origin/main extracted>: upgrade check passed: 0.18.0 to 0.19
   EL 41027 (route 1, Spot 1) or EL 41033 (route 2, Spot 2). Step 5's "move
   it to Spot 4" clears the lift warning, but EL 41027 is also on route 12,
   so its row keeps that other warning; EL 41033 clears fully.
-- Opening a day by hand (card, ‹ ›, Date box, Set to tomorrow) loads that
-  weekday's crew, as a typed date always did. Driver availability is
-  shared, so in a shared plan this reaches the other manager too.
+- A day card or ‹ › opens the day and writes nothing. Only the deliberate
+  paths that loaded the weekday's crew before dated plans still do: a whole
+  date typed in the Date box, and Set to tomorrow. Who is in is shared, so
+  those two reach the other manager, as they always did.
 - Clear no longer moves the date to the next working day: it blanks the
   open day and stays on it.
 - Empty means the nearest plan's route names (or the defaults'), with
@@ -321,7 +326,12 @@ npm run upgrade -- <origin/main extracted>: upgrade check passed: 0.18.0 to 0.19
   templates; those expectations now apply only to builds before them, and
   the qr.js 404 is expected only when the old index.html names qr.js.
 
+**Known, left as is:** two PCs pressing Start from on the same empty day
+within the sync delay both add routes, so the day holds two sets; delete
+one by hand.
+
 **For review (saved data and sync):** `normalise` in `docs/store.js` (the
-6 → 7 move), `datedPlan` and the meta date deletion in `roomPatch`,
-`Sync.joinPreview`'s days, the presence `day` field, and share codes'
-`k`/`n` fields.
+6 → 7 move), the old room base moved over in `roomStart`, `datedPlan`
+in `roomPatch`, `Sync.joinPreview`'s days and `onlyHere.days`, the
+presence `day` field, and share codes' `k`/`n` fields. The review's four
+fixes landed in 6ef3580.
