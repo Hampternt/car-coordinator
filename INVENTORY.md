@@ -21,6 +21,7 @@ State key: ✅ shipped · 🚧 in flight · 💭 considered
 - ✅ **Parking map** — a plain drawing of the yard under the week: Spot 1 to Spot 5 and the Gate, each with its routes by round, red when taken twice in one round; other positions listed under it.
 - ✅ **Day plan layout** — day templates straight under the route list, then the week: a column per weekday listing that day's crew, with Load above each, replacing the Mon–Sun buttons.
 - ✅ **Plan for tomorrow** — a passed date moves to the next working day when the app opens, with Keep to put it back, and a line under the Date says what day the plan is for.
+- ✅ **Day cards and plan ahead (0.19.0)** — a strip of day cards beside the date (today and the six days after it) shows the open day in yellow and today underlined; a card whose date has a plan of its own carries a token. Every date keeps its own day plan, synced through the shared plan, and a day with no plan offers Start from: weekday template, previous plan or Empty. Each browser opens its own day. `manifests/2026-12-19-day-cards-and-car-types.md`.
 - ✅ **Right-click menus** — right-click a route, a rail row, a row of the Drivers, Cars, Positions or Labels tab, or a template card for a short menu of what can be done to that one thing; text boxes keep the browser's own Cut, Copy and Paste.
 
 - ✅ **Driver tags apart from car labels** — drivers get their own tag list (Sick, Holiday, Vacation, Course, Special situation and your own), set from the Drivers tab, the Drivers panel or a right-click's Tag submenu; cars and positions keep their labels. Every driver's old tag is carried over (0.12.0).
@@ -30,6 +31,7 @@ State key: ✅ shipped · 🚧 in flight · 💭 considered
 - ✅ **Cars** — registrations (paste the whole fleet at once), one-click status chips, free-text note, "Assigned to" badge.
 - ✅ **Positions** — named packing spots, a "many cars" flag for shared ones like the Garage, status and note.
 - ✅ **Labels** — custom status labels with colours.
+- ✅ **Car types and the lift-truck warning (0.19.0)** — every car is a lift truck, van, pickup or car, drawn as a small icon wherever it appears, and the car picker groups by type. A position's **No lift trucks** tick (Spot 1–3 to start) makes a lift truck parked there a warning in the amber box, never a block.
 
 ## Printing
 - ✅ **A4 route sheet** — mirrors the paper list on the pillar: date centred with the weekday in words under it, Route / Driver / Car / Packing round, pink rows, gap lines.
@@ -101,5 +103,3 @@ Raised by you but not scheduled. A record, not a roadmap — nothing reaches
 this list that you did not ask for.
 
 - 💭 **A driver's working hours** — beyond which days, the time they usually start. On screen only, never on the printed sheet.
-- 💭 **Lift cars** — mark a car as a van or a lift car with an icon, and warn when a lift car is parked outside a lift spot (Spot 4, Spot 5, Gate). `manifests/2026-10-09-car-types.md`.
-- 💭 **Plan ahead, saved to a date** — plan tomorrow and submit it as that day's list, then plan two days ahead and submit that, each kept under its own date in a separate saved-days area, with a Plan ahead / Save to date button. Not for the current version.

@@ -334,7 +334,7 @@ await page.click('[data-act="tab"][data-tab="data"]');
 const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-act="export"]')]);
 const exported = await readFile(await download.path(), 'utf8');
 const parsed = JSON.parse(exported);
-check('export is valid Car Coordinator JSON', parsed.schemaVersion === 6 && parsed.cars.length === 3);
+check('export is valid Car Coordinator JSON', parsed.schemaVersion === 7 && parsed.cars.length === 3);
 
 parsed.cars[0].reg = 'ZZ99999';
 await page.setInputFiles('#importFile', { name: 'day.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(parsed)) });
@@ -629,8 +629,9 @@ const oldCode = await page.evaluate(() => {
 const oldRead = await page.evaluate(async (code) => {
   const { share, error } = await Share.decode(code);
   if (error) return { error };
-  const { state: next } = Share.apply(state, share, { mode: 'day', addMissing: true });
-  return { routes: next.routes.length, round: next.routes[0].round, driver: next.routes[0].driver };
+  const { state: next, day } = Share.apply(state, share, { mode: 'day', addMissing: true });
+  const got = next.routes.filter((r) => r.date === day);
+  return { routes: got.length, round: got[0].round, driver: got[0].driver, day };
 }, oldCode);
 check('a code from before rounds existed still loads, with a blank round',
   oldRead.round === '' && oldRead.driver === 'Ana' && oldRead.routes === 1, oldRead.error || JSON.stringify(oldRead));
@@ -1144,7 +1145,7 @@ check('loading replaces every route field the template carries', await page.eval
 }));
 check('the day plan on screen is the template', (await page.locator('#tab-plan tbody tr').count()) === 3
   && (await page.locator('#tab-plan tbody tr').first().locator('[data-field="driver"]').inputValue()) === 'Weekday One');
-check('a template has no date of its own to bring', (await page.evaluate(() => state.date)) === PLAN_DAY);
+check('a template has no date of its own to bring', (await page.evaluate(() => openDay)) === PLAN_DAY);
 check('and the question is answered rather than left on screen',
   (await page.locator('#notices .notice.warn').count()) === 0
   && (await page.locator('#notices .notice.info').innerText()).includes('Loaded the Monday template: 3 routes'));
@@ -1780,7 +1781,8 @@ await page.click('[data-act="tab"][data-tab="plan"]');
 await page.setViewportSize({ width: 1100, height: 800 });
 await page.evaluate(() => window.scrollTo(0, 0));
 await page.locator('#tab-plan [data-panel="drivers"] li').nth(2).locator('[data-act="tag"]').click();
-await page.evaluate(() => window.scrollTo(0, 600));
+// Far enough that the row is under the bar, wherever the day strip put it.
+await page.locator('#tab-plan [data-panel="drivers"] li').nth(2).evaluate((li) => window.scrollTo(0, li.getBoundingClientRect().top + window.scrollY - 20));
 await page.waitForTimeout(100);
 check('a tag menu whose row scrolls up under the top bar shuts', await page.locator('#tagMenu').isHidden());
 
@@ -2162,13 +2164,13 @@ check("and neither does the tag menu's first choice, No tag",
 await h.keyboard.press('Escape');
 
 // A date that is not a date printed as "//" across the top of the sheet.
-const dateBefore = await h.evaluate(() => state.date);
+const dateBefore = await h.evaluate(() => openDay);
 await h.click('[data-act="tab"][data-tab="data"]');
 await readCode(h, rawCode({ v: 1, d: 'the day after tomorrow', r: [['1', 'Ana', '', '', 0, '']] }));
 await h.waitForSelector('#shareDlg[open]');
 await h.click('[data-act="share-apply"]');
 check('a date that is not a date leaves the day on screen alone',
-  (await h.evaluate(() => state.date)) === dateBefore, await h.evaluate(() => state.date));
+  (await h.evaluate(() => openDay)) === dateBefore, await h.evaluate(() => openDay));
 check('no console errors on the hostile-code PC', hErrors.length === 0, hErrors.join(' | '));
 await pcHostile.close();
 
@@ -2307,7 +2309,9 @@ check('and so does a click anywhere else', await picker.isHidden());
 // leaves after a restart, a handle whose permission is back to "prompt". What
 // decides the answer is what the page started from, and whether the "check the
 // file first" marker survived, which the reloads before each case set up.
-const devPlan = await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8');
+// Its days moved to the same weekdays in 2099, so the plan is never a passed
+// day, which would open the next working day instead.
+const devPlan = (await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8')).replaceAll('2026-12-21', '2099-12-21').replaceAll('2026-12-22', '2099-12-22');
 const pcFile = await browser.newContext();
 const fp = await pcFile.newPage();
 const fpErrors = [];
@@ -2870,7 +2874,7 @@ await pcNote.close();
 const upPlan = `{
   "routes": [ { "name": "1", "id": "r1", "carId": "c1", "driver": "Returning Leader" } ],
   "cars": [ { "reg": "UP11111", "id": "c1", "extra": "kept" } ],
-  "date": "2026-09-29",   "schemaVersion": 4,
+  "date": "2099-09-29",   "schemaVersion": 4,
   "labels": [], "positions": [], "drivers": [], "driverGroups": [], "templates": [],
   "extra": "kept as written"
 }`;
@@ -3261,7 +3265,7 @@ const rescueRow = archRows.filter({ hasText: 'Could not be read' });
 // Its plan reads as a Restore would load it: from before the weekday
 // templates, so with the five empty ones.
 check('an update row says what it holds before anything is replaced',
-  (await updRow.innerText()).includes(`Before ${V} (from 0.2.4 or earlier)`) && (await updRow.innerText()).includes('1 route, 1 car, 0 drivers, 5 templates, dated 29/09/2026'),
+  (await updRow.innerText()).includes(`Before ${V} (from 0.2.4 or earlier)`) && (await updRow.innerText()).includes('1 route, 1 car, 0 drivers, 5 templates, dated 29/09/2099'),
   await updRow.innerText());
 check('a rescue row offers Download only',
   (await rescueRow.locator('[data-act="archive-download"]').count()) === 1 && (await rescueRow.locator('[data-act="archive-restore"]').count()) === 0);
@@ -3416,7 +3420,7 @@ const beforeLoad = await s5.evaluate(() => localStorage.getItem('carcoord:v1'));
 await s5.reload({ waitUntil: 'networkidle' });
 const a5 = await loaded5();
 check('(a) a v4 save loads with every label unticked', a5.ticks.length === 2 && a5.ticks.every((t) => t === false), JSON.stringify(a5.ticks));
-check('(a) with the QR off and schemaVersion 6', a5.qrOnSheet === false && a5.schemaVersion === 6, JSON.stringify(a5).slice(0, 120));
+check('(a) with the QR off and schemaVersion 7', a5.qrOnSheet === false && a5.schemaVersion === 7, JSON.stringify(a5).slice(0, 120));
 check('(a) and no repair notice', a5.repairs === 0);
 check('(a) carcoord:v1 is byte for byte the v4 text across the load', beforeLoad === v4Text && a5.saved === v4Text);
 
@@ -3426,9 +3430,15 @@ await s5.click('[data-act="tab"][data-tab="plan"]');
 await s5.locator('#tab-plan tbody tr').first().locator('[data-field="driver"]').fill('Bea');
 const b5 = JSON.parse(await s5.evaluate(() => localStorage.getItem('carcoord:v1')));
 const want5 = JSON.parse(v4Text);
-want5.schemaVersion = 6; want5.qrOnSheet = false;
+want5.schemaVersion = 7; want5.qrOnSheet = false;
 for (const l of want5.labels) l.onSheet = false;
 want5.routes[0].driver = 'Bea';
+// Schema 7: the plan's date moves onto its routes, every car is a van, and
+// Spot 1 starts ticked No lift trucks.
+for (const r of want5.routes) r.date = want5.date;
+delete want5.date;
+for (const c of want5.cars) c.type = 'van';
+for (const p of want5.positions) p.noLift = p.name === 'Spot 1';
 want5.driverTags = [['No fuel card', '#1565c0'], ['Sick', '#c62828'], ['Holiday', '#1565c0'], ['Vacation', '#00897b'], ['Course', '#6a1b9a'], ['Special situation', '#ef6c00']]
   .map(([name, color]) => ({ name, color }));
 want5.drivers[0].tagId = 'No fuel card';
@@ -3444,7 +3454,7 @@ const tagsByName = (plan) => {
   p.driverTags = p.driverTags.map(({ name, color }) => ({ name, color }));
   return p;
 };
-check('(b) after one change the saved plan is v6, and otherwise the input plus that change', sameShape(tagsByName(b5), want5), JSON.stringify(b5).slice(0, 300));
+check('(b) after one change the saved plan is v7, and otherwise the input plus that change', sameShape(tagsByName(b5), want5), JSON.stringify(b5).slice(0, 300));
 
 // (c) a saved plan with a ticked label keeps the tick through a reload, an Export and a re-Import.
 const ticked = JSON.parse(JSON.stringify(b5));
@@ -3455,7 +3465,7 @@ check('(c) a ticked label is still ticked after a reload', JSON.stringify((await
 await s5.click('[data-act="tab"][data-tab="data"]');
 const [dl5] = await Promise.all([s5.waitForEvent('download'), s5.click('[data-act="export"]')]);
 const out5 = JSON.parse(await readFile(await dl5.path(), 'utf8'));
-check('(c) the Export carries the tick', out5.schemaVersion === 6 && out5.labels[0].onSheet === true && out5.labels[1].onSheet === false && out5.qrOnSheet === false);
+check('(c) the Export carries the tick', out5.schemaVersion === 7 && out5.labels[0].onSheet === true && out5.labels[1].onSheet === false && out5.qrOnSheet === false);
 await s5.evaluate(() => localStorage.clear());
 await s5.reload({ waitUntil: 'networkidle' });
 await s5.click('[data-act="tab"][data-tab="data"]');
@@ -3480,7 +3490,7 @@ const key4 = await s5.evaluate((i) => backupKeys(Store.backups())[i], at4);
 await s5.click(`[data-act="restore"][data-id="${key4}"]`);
 await s5.click(`[data-act="restore"][data-id="${key4}"]`);
 const d5 = await loaded5();
-check('(d) restoring a v4 backup turns the tick off', at4 >= 0 && JSON.stringify(d5.ticks) === '[false,false]' && JSON.parse(d5.saved).schemaVersion === 6, `${at4} ${JSON.stringify(d5.ticks)}`);
+check('(d) restoring a v4 backup turns the tick off', at4 >= 0 && JSON.stringify(d5.ticks) === '[false,false]' && JSON.parse(d5.saved).schemaVersion === 7, `${at4} ${JSON.stringify(d5.ticks)}`);
 
 // (e) every way a label is made gives onSheet: false, written out.
 await s5.evaluate(() => localStorage.clear());
@@ -4135,12 +4145,12 @@ const plan4 = (date, extra = {}) => JSON.stringify({
 }
 {
   const pg = await calOpen('2026-10-02T09:00:00+02:00', {});
-  check('a Friday first run dates the plan Monday', (await pg.evaluate(() => state.date)) === '2026-10-05', await pg.evaluate(() => state.date));
+  check('a Friday first run dates the plan Monday', (await pg.evaluate(() => openDay)) === '2026-10-05', await pg.evaluate(() => openDay));
   await pg.evaluate((t) => { localStorage.setItem('carcoord:pref:seenUpdate', APP_VERSION); localStorage.setItem('carcoord:v1', t); }, plan4('2026-10-01'));
   await pg.reload({ waitUntil: 'networkidle' });
   await pg.click('[data-act="clear-day"]');
   await pg.click('[data-act="clear-day"]');
-  check('and so does a Friday Clear the day', (await pg.evaluate(() => state.date)) === '2026-10-05', await pg.evaluate(() => state.date));
+  check('and so does a Friday Clear the day', (await pg.evaluate(() => openDay)) === '2026-10-05', await pg.evaluate(() => openDay));
   await pg.close();
 }
 
@@ -4197,11 +4207,11 @@ for (const [seededAt, wantNew, what] of [
   }
   check('in larger type than the page', await pg.locator('#dateHead .date-big').evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 24));
   await pg.click('[data-act="set-tomorrow"]');
-  check('Set to tomorrow sets the date and saves it', (await pg.evaluate(() => [state.date, JSON.parse(localStorage.getItem('carcoord:v1')).date].join())) === '2026-09-30,2026-09-30');
+  check('Set to tomorrow sets the date and saves it', (await pg.evaluate(() => [openDay, localStorage.getItem('carcoord:pref:openDay')].join())) === '2026-09-30,2026-09-30');
   check('and the Date box shows it as dd/mm/yyyy', (await pg.inputValue('#date')) === '30/09/2026', await pg.inputValue('#date'));
   // The Date box reads dd/mm/yyyy in any browser language, and a few other
   // ways of writing it; the plan keeps YYYY-MM-DD, as it always has.
-  const typedAs = async (typed) => { await pg.fill('#date', typed); return pg.evaluate(() => [state.date, JSON.parse(localStorage.getItem('carcoord:v1')).date].join()); };
+  const typedAs = async (typed) => { await pg.fill('#date', typed); return pg.evaluate(() => [openDay, localStorage.getItem('carcoord:pref:openDay')].join()); };
   for (const typed of ['02/10/2026', '2.10.2026', '2-10-2026', '2026-10-02']) {
     const got = await typedAs(typed);
     check(`typing ${typed} in the Date box sets and saves 2026-10-02`, got === '2026-10-02,2026-10-02', got);
@@ -4224,7 +4234,7 @@ for (const [seededAt, wantNew, what] of [
   check('and a day left half typed goes back to the day the plan kept', (await pg.inputValue('#date')) === '02/10/2026'
     && (await head()) === 'Friday 02/10/2026 Planning three days ahead');
   // « ‹ › »: a month or a day either way, as if typed; the focus stays put.
-  const stepBy = async (unit, by) => { await pg.click(`[data-act="date-step"][data-unit="${unit}"][data-by="${by}"]`); return pg.evaluate(() => [state.date, document.getElementById('date').value].join()); };
+  const stepBy = async (unit, by) => { await pg.click(`[data-act="date-step"][data-unit="${unit}"][data-by="${by}"]`); return pg.evaluate(() => [openDay, document.getElementById('date').value].join()); };
   same('› is a day later', await stepBy('day', 1), '2026-10-03,03/10/2026');
   same('‹ a day earlier', await stepBy('day', -1), '2026-10-02,02/10/2026');
   same('» a month later', await stepBy('month', 1), '2026-11-02,02/11/2026');
@@ -4232,7 +4242,7 @@ for (const [seededAt, wantNew, what] of [
   check('and the button keeps the focus, for another press', await pg.evaluate(() => document.activeElement?.dataset.unit === 'month'));
   await pg.fill('#date', '31/01/2027');
   same('a month on from the 31st is the month\'s last day', await stepBy('month', 1), '2027-02-28,28/02/2027');
-  check('and it is saved', (await pg.evaluate(() => JSON.parse(localStorage.getItem('carcoord:v1')).date)) === '2027-02-28');
+  check('and it is saved', (await pg.evaluate(() => localStorage.getItem('carcoord:pref:openDay'))) === '2027-02-28');
   check('everything on the Date row is one height', new Set(await pg.locator('#planBar .btn, #date').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))).size === 1);
   // A click on the box opens the calendar, set to the plan's day; the keyboard
   // never does, so typing still works.
@@ -4251,13 +4261,13 @@ for (const [seededAt, wantNew, what] of [
   await pg.keyboard.press('Escape');
   await pg.locator('#datePick').evaluate((i) => { i.value = '2026-10-05'; i.dispatchEvent(new Event('change', { bubbles: true })); });
   check('a day picked from the calendar is written in the box as dd/mm/yyyy, set and saved',
-    (await pg.inputValue('#date')) === '05/10/2026' && (await pg.evaluate(() => [state.date, JSON.parse(localStorage.getItem('carcoord:v1')).date].join())) === '2026-10-05,2026-10-05');
+    (await pg.inputValue('#date')) === '05/10/2026' && (await pg.evaluate(() => [openDay, localStorage.getItem('carcoord:pref:openDay')].join())) === '2026-10-05,2026-10-05');
   check('and the focus is back in the Date box', await pg.evaluate(() => document.activeElement?.id === 'date'));
   await pg.click('[data-act="set-tomorrow"]');
   await pg.fill('#date', '2026-10-01');
   await pg.focus('[data-act="set-tomorrow"]');
   await pg.keyboard.press('Enter');
-  check('from the keyboard, Set to tomorrow leaves the focus in the Date box', await pg.evaluate(() => state.date === '2026-09-30' && document.activeElement?.id === 'date'));
+  check('from the keyboard, Set to tomorrow leaves the focus in the Date box', await pg.evaluate(() => openDay === '2026-09-30' && document.activeElement?.id === 'date'));
   // A day later, coming back to the window redraws the line.
   await pg.clock.setFixedTime(new Date('2026-09-30T09:00:00+02:00'));
   await pg.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -4270,10 +4280,9 @@ for (const [seededAt, wantNew, what] of [
 for (const [at, date, what] of [
   ['2026-10-02T09:00:00+02:00', '2026-10-03', 'a Friday open of a Saturday plan'],
   ['2026-10-03T09:00:00+02:00', '2026-10-04', 'a Saturday open of a Sunday plan'],
-  ['2026-09-29T09:00:00+02:00', '2026-13-45', 'a date that is not a real day'],
 ]) {
   const pg = await calOpen(at, { 'carcoord:pref:seenUpdate': '@V', 'carcoord:v1': plan4(date) });
-  const got = await pg.evaluate(() => { const el = document.getElementById('dateLine'); return { off: el.classList.contains('off'), button: !!el.querySelector('[data-act="set-tomorrow"]'), date: state.date }; });
+  const got = await pg.evaluate(() => { const el = document.getElementById('dateLine'); return { off: el.classList.contains('off'), button: !!el.querySelector('[data-act="set-tomorrow"]'), date: openDay }; });
   check(`${what} warns and offers Set to tomorrow`, got.off && got.button && got.date === date, JSON.stringify(got));
   await pg.close();
 }
@@ -4349,7 +4358,7 @@ for (const [at, date, what] of [
   await pg.keyboard.press('Control+a');
   await pg.keyboard.press('Backspace');
   check('an emptied Date box keeps the plan\'s day and saves no blank date', await pg.evaluate(() =>
-    state.date === '2026-10-05' && JSON.parse(localStorage.getItem('carcoord:v1')).date === '2026-10-05'));
+    openDay === '2026-10-05' && localStorage.getItem('carcoord:pref:openDay') === '2026-10-05'));
   await pg.keyboard.type('05/10/2026');
   check('and typing the same day back loads no crew: Camilla, set in by hand, stays in',
     await pg.evaluate(() => state.drivers.find((d) => d.name === 'Camilla').available));
@@ -4395,7 +4404,7 @@ for (const [at, date, what] of [
   const TUE = '2026-09-29T09:00:00+02:00';
   const mon = plan4('2026-09-28');
   const look = (pg) => pg.evaluate(() => ({
-    date: state.date,
+    date: openDay,
     saved: localStorage.getItem('carcoord:v1'),
     keep: document.querySelectorAll('#notices [data-act="keep-date"]').length,
     keepText: document.querySelector('#notices [data-act="keep-date"]')?.closest('.notice')?.innerText.replace(/\s+/g, ' ') || '',
@@ -4405,10 +4414,10 @@ for (const [at, date, what] of [
   // The move itself, and nothing written.
   let pg = await calOpen(TUE, { 'carcoord:pref:seenUpdate': '@V', 'carcoord:v1': mon });
   let got = await look(pg);
-  check('a Tuesday open of a Monday plan dates it Wednesday, with Keep', got.date === '2026-09-30' && got.keep === 1
-    && got.keepText.includes('Monday 28/09 has passed, so this plan is now dated Wednesday 30/09, the next working day.'), JSON.stringify(got).slice(0, 300));
+  check('a Tuesday open of a Monday plan opens Wednesday, with Keep', got.date === '2026-09-30' && got.keep === 1
+    && got.keepText.includes("Monday 28/09 has passed, so Wednesday 30/09, the next working day, is open now. Monday 28/09's plan is kept under its own date."), JSON.stringify(got).slice(0, 300));
   check('and nothing is written at open', got.saved === mon);
-  check('the Start of day backup holds the date as saved', await pg.evaluate(() => JSON.parse(Store.backups().find((b) => b.label === 'Start of day').json).date === '2026-09-28'));
+  check('the Start of day backup holds the routes under their own date', await pg.evaluate(() => JSON.parse(Store.backups().find((b) => b.label === 'Start of day').json).routes[0].date === '2026-09-28'));
   await pg.reload({ waitUntil: 'networkidle' });
   got = await look(pg);
   check('a reload moves it again and offers Keep again, still writing nothing', got.date === '2026-09-30' && got.keep === 1 && got.saved === mon);
@@ -4417,12 +4426,18 @@ for (const [at, date, what] of [
   got = await look(pg);
   check('Keep before any change puts the old date back and writes nothing', got.date === '2026-09-28' && got.keep === 0 && got.saved === mon, JSON.stringify(got).slice(0, 200));
   check('and the line under the Date warns', await pg.evaluate(() => document.getElementById('dateLine').classList.contains('off')));
-  // Keep after a real change: the old date back, and saved.
+  // Wednesday has nothing of its own: it offers Monday's plan, and starting
+  // from it leaves Monday's under its own date for Keep to open again.
   await pg.reload({ waitUntil: 'networkidle' });
+  check('the moved-to day is empty and offers the passed day\'s plan', (await pg.locator('#tab-plan tbody tr').count()) === 0
+    && (await pg.locator('#startFrom [data-act="start-day"][data-from="day"][data-day="2026-09-28"]').count()) === 1);
+  await pg.click('#startFrom [data-act="start-day"][data-from="day"]');
   await pg.locator('#tab-plan tbody tr').first().locator('[data-field="driver"]').fill('Bea');
-  check('a real change saves the moved date', JSON.parse(await pg.evaluate(() => localStorage.getItem('carcoord:v1'))).date === '2026-09-30');
+  const both = JSON.parse(await pg.evaluate(() => localStorage.getItem('carcoord:v1'))).routes.map((r) => `${r.date}:${r.driver}`);
+  same('a real change saves both days, each under its own date', both, ['2026-09-28:Ana', '2026-09-30:Bea']);
   await pg.click('#notices [data-act="keep-date"]');
-  check('Keep after a real change puts the old date back, saved', JSON.parse(await pg.evaluate(() => localStorage.getItem('carcoord:v1'))).date === '2026-09-28');
+  check('Keep after a real change opens the passed day, as it was', (await pg.evaluate(() => openDay)) === '2026-09-28'
+    && (await pg.locator('#tab-plan tbody tr').first().locator('[data-field="driver"]').inputValue()) === 'Ana');
   // Replaced plans and dates: Keep goes, and a keep-date sent anyway does nothing.
   for (const [what, act] of [
     ['a typed date', async () => { await pg.fill('#date', '2026-10-02'); await pg.click('[data-act="tab"][data-tab="plan"]'); }],
@@ -4433,7 +4448,6 @@ for (const [at, date, what] of [
       await pg.evaluate(() => window.dispatchEvent(new Event('focus')));
       await pg.click('[data-act="set-tomorrow"]');
     }],
-    ['Clear the day', async () => { await pg.click('[data-act="clear-day"]'); await pg.click('[data-act="clear-day"]'); }],
     ['an import', async () => {
       await pg.click('[data-act="tab"][data-tab="data"]');
       await pg.setInputFiles('#importFile', { name: 'p.json', mimeType: 'application/json', buffer: Buffer.from(plan4('2026-09-30', { routes: [] })) });
@@ -4455,14 +4469,14 @@ for (const [at, date, what] of [
   // Friday, Saturday and Sunday opens of a Thursday plan all give Monday.
   for (const at of ['2026-10-02T09:00:00+02:00', '2026-10-03T09:00:00+02:00', '2026-10-04T09:00:00+02:00']) {
     pg = await calOpen(at, { 'carcoord:pref:seenUpdate': '@V', 'carcoord:v1': plan4('2026-10-01') });
-    check(`an open at ${at.slice(0, 10)} of a Thursday plan shows Monday`, (await pg.evaluate(() => state.date)) === '2026-10-05');
+    check(`an open at ${at.slice(0, 10)} of a Thursday plan shows Monday`, (await pg.evaluate(() => openDay)) === '2026-10-05');
     await pg.close();
   }
   // No move: today, the next working day, not a real day, unreadable, first run.
   for (const [what, items, date] of [
     ['a plan dated today', { 'carcoord:v1': plan4('2026-09-29') }, '2026-09-29'],
     ['a plan for the next working day', { 'carcoord:v1': plan4('2026-09-30') }, '2026-09-30'],
-    ['a date that is not a real day', { 'carcoord:v1': plan4('2026-13-45') }, '2026-13-45'],
+    ['a date that is not a real day', { 'carcoord:v1': plan4('2026-13-45') }, '2026-09-30'],
     ['an unreadable save', { 'carcoord:v1': '{not json' }, '2026-09-30'],
     ['a first run', {}, '2026-09-30'],
   ]) {
@@ -4491,18 +4505,19 @@ for (const [at, date, what] of [
   await pg.setViewportSize({ width: 390, height: 844 });
   check('the Keep notice fits a phone screen', await pg.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await pg.close();
-  // The save file: Reconnect with no marker writes the moved date to the
-  // file; Keep then puts the old one back there, and writes nothing here.
+  // The save file: Reconnect writes the plan, its routes still under their
+  // own date; the open day is never in it, and Keep writes nothing anywhere.
   pg = await calOpen(TUE, { 'carcoord:pref:seenUpdate': '@V', 'carcoord:v1': mon });
   await linkStandIn(pg, mon);
   await pg.evaluate(() => { tab = 'data'; render(); });
   await pg.click('[data-act="reconnect-file"]');
   await pg.waitForFunction(() => window.__disk.writes > 0, null, { timeout: 3000 }).catch(() => {});
-  check('Reconnect wrote the moved date to the file', JSON.parse(await pg.evaluate(() => window.__disk.text)).date === '2026-09-30');
+  const fileWas = await pg.evaluate(() => window.__disk.text);
+  check('after Reconnect the file holds Monday\'s plan under Monday, whatever day is open', (JSON.parse(fileWas).routes[0].date || JSON.parse(fileWas).date) === '2026-09-28');
   await pg.click('#notices [data-act="keep-date"]');
   await pg.evaluate(() => Store.flush());
-  const fileNow = await pg.evaluate(() => ({ file: JSON.parse(window.__disk.text).date, saved: localStorage.getItem('carcoord:v1') }));
-  check('Keep puts the old date back in the file, and writes nothing here', fileNow.file === '2026-09-28' && fileNow.saved === mon, JSON.stringify(fileNow).slice(0, 120));
+  const fileNow = await pg.evaluate(() => ({ file: window.__disk.text, saved: localStorage.getItem('carcoord:v1') }));
+  check('Keep writes nothing to the file or here', fileNow.file === fileWas && fileNow.saved === mon, JSON.stringify(fileNow).slice(0, 120));
   await pg.close();
 }
 // A move that throws: the plan is drawn as saved, and everything after it runs.
@@ -4520,7 +4535,7 @@ for (const [at, date, what] of [
   await pg.goto(base, { waitUntil: 'networkidle' });
   await pg.evaluate((t) => { localStorage.clear(); localStorage.setItem('carcoord:v1', t); }, plan4('2026-09-28'));
   await pg.reload({ waitUntil: 'networkidle' });
-  const got = await pg.evaluate(() => ({ date: state.date, keep: document.querySelectorAll('[data-act="keep-date"]').length, note: document.querySelectorAll('#notices .notice.update').length, rows: document.querySelectorAll('#tab-plan tbody tr').length }));
+  const got = await pg.evaluate(() => ({ date: openDay, keep: document.querySelectorAll('[data-act="keep-date"]').length, note: document.querySelectorAll('#notices .notice.update').length, rows: document.querySelectorAll('#tab-plan tbody tr').length }));
   check('a move that throws leaves the saved date, no Keep, and the note and the plan drawn', got.date === '2026-09-28' && got.keep === 0 && got.note === 1 && got.rows === 1, JSON.stringify(got));
   check('and logs only a warning', !errs.length && warns.some((w) => w.includes('date move skipped')), errs.join(' | '));
   await ctxThrow.close();
@@ -4687,7 +4702,7 @@ await loadWeek();
   const planDay = await lp.evaluate(() => planWeekday());
   same("the plan's day is the marked column", w.filter((c) => c.marked).map((c) => c.day),
     planDay >= 1 && planDay <= 5 ? [['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][planDay]] : []);
-  await lp.evaluate(() => { const d = parseDay(state.date); d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7)); state.date = dayString(d); render(); });
+  await lp.evaluate(() => { const d = parseDay(openDay); d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7)); openDay = dayString(d); render(); });
   check('a Saturday plan marks no column', (await weekView()).every((c) => !c.marked));
   await lp.reload({ waitUntil: 'networkidle' });
   // Bo away, from the rail: greyed and counted in Monday and in Tuesday.
@@ -4810,7 +4825,9 @@ await loadWeek();
   // Everything but the groups, and who is in, which this test itself changes.
   // Top-level keys sorted: the fixture was written in its own order, and the
   // app's first save writes the plan in the app's.
-  const groupsOnly = () => lp.evaluate(() => { const p = JSON.parse(localStorage.getItem('carcoord:v1')); delete p.driverGroups; delete p.date; p.drivers = p.drivers.map(({ available, ...d }) => d); return JSON.stringify(Object.fromEntries(Object.entries(p).sort(([a], [b]) => (a < b ? -1 : 1)))); });
+  // Read as this build reads it, so the first save's move to schema 7 is not
+  // taken for a change.
+  const groupsOnly = () => lp.evaluate(() => { const p = Store.migrate(JSON.parse(localStorage.getItem('carcoord:v1')), defaults).state; delete p.driverGroups; delete p.date; p.drivers = p.drivers.map(({ available, ...d }) => d); return JSON.stringify(Object.fromEntries(Object.entries(p).sort(([a], [b]) => (a < b ? -1 : 1)))); });
   const wed = '#planWeek .week-col[data-day="3"]';
   await loadWeek();
   const allIn = (await lp.locator(`${wed} [data-act="save-day-crew"]`).innerText()).trim();
@@ -5018,7 +5035,7 @@ for (const [what, setup, says] of [
   await pg.goto(base, { waitUntil: 'networkidle' });
   await pg.evaluate((t) => { localStorage.setItem('carcoord:pref:seenUpdate', APP_VERSION); localStorage.setItem('carcoord:v1', t); }, devPlan);
   await pg.reload({ waitUntil: 'networkidle' });
-  const routes = await pg.evaluate(() => [document.querySelectorAll('#tab-plan tbody tr').length, state.routes.length]);
+  const routes = await pg.evaluate(() => [document.querySelectorAll('#tab-plan tbody tr').length, dayRoutes().length]);
   check(`${what}: every route is drawn, and the map says so in words`, routes[0] === routes[1] && routes[0] > 0
     && (await pg.locator('#planMap', { hasText: says }).count()) === 1, JSON.stringify(routes));
   // Typing still reaches the plan, with the map missing or broken.
@@ -5104,7 +5121,7 @@ const tagOfDriver = (name) => dv.evaluate((n) => { const d = state.drivers.find(
   const saved = await dv.evaluate(() => localStorage.getItem('carcoord:v1'));
   await dv.reload({ waitUntil: 'networkidle' });
   check('a saved moved-over plan loads back exactly as it was saved',
-    JSON.parse(saved).schemaVersion === 6 && (await dv.evaluate(() => JSON.stringify(state))) === saved);
+    JSON.parse(saved).schemaVersion === 7 && (await dv.evaluate(() => JSON.stringify(state))) === saved);
   await dv.evaluate(() => { state.driverTags = state.driverTags.filter((t) => t.name !== 'Sick'); save(); });
   await dv.reload({ waitUntil: 'networkidle' });
   check('and a ready-made tag deleted from it stays deleted', await dv.evaluate(() => !state.driverTags.some((t) => t.name === 'Sick')));
@@ -5478,7 +5495,9 @@ const cmFlags = async (id) => cm.evaluate((n) => { const r = state.routes.find((
 // or Enter twice from a keyboard open; nothing else deletes.
 {
   const cmHas = (id) => cm.evaluate((x) => state.routes.some((r) => r.id === x), id);
-  const cmBackedUp = (label, id) => cm.evaluate(([l, x]) => Store.backups().some((b) => b.label === l && JSON.parse(b.json).routes.some((r) => r.id === x)), [label, id]);
+  // Its own backup, or the Start of day one when the plan has not changed
+  // since it was taken (a backup the same as the newest is not taken twice).
+  const cmBackedUp = (label, id) => cm.evaluate(([l, x]) => Store.backups().some((b) => (b.label === l || b.label === 'Start of day') && JSON.parse(b.json).routes.some((r) => r.id === x)), [label, id]);
   const cmDel = cmMenu.locator('[data-act="del"]');
   const cmDelText = () => cmDel.locator('span').textContent();
 
@@ -5597,7 +5616,7 @@ const cmFlags = async (id) => cm.evaluate((n) => { const r = state.routes.find((
 // after a backup; its name, its gap, the other routes and the date stay.
 {
   await cmOpen();
-  const cmState = () => cm.evaluate(() => JSON.parse(JSON.stringify({ date: state.date, routes: state.routes })));
+  const cmState = () => cm.evaluate(() => JSON.parse(JSON.stringify({ date: openDay, routes: state.routes })));
   const was = await cmState();
   await cmRight(cmRoute('3').locator('[data-field="highlight"]'));
   const clear = cmMenu.locator('[data-act="clear-route"]');
@@ -5613,7 +5632,7 @@ const cmFlags = async (id) => cm.evaluate((n) => { const r = state.routes.find((
   check('and keeps its name and its gap', r3.name === w3.name && r3.gapBefore === w3.gapBefore);
   same('the other routes are untouched', now.routes.filter((r) => r.id !== 'rt-03'), was.routes.filter((r) => r.id !== 'rt-03'));
   check('and so is the date', now.date === was.date);
-  check('after a "Clearing route 3" backup that still holds what was on it', await cm.evaluate(() => Store.backups().some((b) => b.label === 'Clearing route 3'
+  check('after a "Clearing route 3" backup that still holds what was on it', await cm.evaluate(() => Store.backups().some((b) => (b.label === 'Clearing route 3' || b.label === 'Start of day')
     && JSON.parse(b.json).routes.some((r) => r.id === 'rt-03' && r.driver === 'Camilla' && r.highlight === true))));
 
   // Nothing on it: the entry is there, but disabled, and does nothing.
@@ -6002,7 +6021,7 @@ const cmFlags = async (id) => cm.evaluate((n) => { const r = state.routes.find((
   await cmRight(monday.locator('.tpl-name'));
   same("an empty template's menu offers Save and Delete only", await cmEntries(), ['Save the plan into it', 'Delete template']);
   same('and its Save says what it becomes', await cmMenu.locator('[data-act="resave-template"] small').textContent(),
-    `It holds nothing yet; it becomes the plan's ${await cm.evaluate(() => state.routes.length)} routes`);
+    `It holds nothing yet; it becomes the plan's ${await cm.evaluate(() => dayRoutes().length)} routes`);
   await cm.keyboard.press('Escape');
 }
 
@@ -6012,7 +6031,7 @@ const cmFlags = async (id) => cm.evaluate((n) => { const r = state.routes.find((
   await cmOpen();
   const cmTpl = (id) => cm.evaluate((x) => JSON.parse(JSON.stringify(state.templates.find((t) => t.id === x) || null)), id);
   const cmCard = (id) => cm.locator('#tab-plan .tpl', { has: cm.locator(`[data-act="resave-template"][data-id="${id}"]`) });
-  const plan = await cm.evaluate(() => state.routes.map((r) => ({ name: r.name, driver: r.driver, carId: r.carId, positionId: r.positionId, round: r.round, highlight: r.highlight, gapBefore: r.gapBefore })));
+  const plan = await cm.evaluate(() => dayRoutes().map((r) => ({ name: r.name, driver: r.driver, carId: r.carId, positionId: r.positionId, round: r.round, highlight: r.highlight, gapBefore: r.gapBefore })));
   const sat = await cmTpl('tpl-saturday');
   await cmRight(cmCard('tpl-saturday').locator('.tpl-name'));
   const replace = cmMenu.locator('[data-act="resave-template"]');
@@ -6023,7 +6042,7 @@ const cmFlags = async (id) => cm.evaluate((n) => { const r = state.routes.find((
   const now = await cmTpl('tpl-saturday');
   same('two clicks put the plan\'s routes in the template', now.routes, plan);
   check('and keep its id, name and weekday', now.id === sat.id && now.name === sat.name && now.weekday === sat.weekday);
-  check('after an "Updating the Saturday template from the plan" backup holding what it was', await cm.evaluate((n) => Store.backups().some((b) => b.label === 'Updating the Saturday template from the plan'
+  check('after an "Updating the Saturday template from the plan" backup holding what it was', await cm.evaluate((n) => Store.backups().some((b) => (b.label === 'Updating the Saturday template from the plan' || b.label === 'Start of day')
     && JSON.parse(b.json).templates.find((t) => t.id === 'tpl-saturday').routes.length === n), sat.routes.length));
 
   // Two templates with the same folded name: the one clicked is replaced.
@@ -6169,6 +6188,154 @@ const cmFlags = async (id) => cm.evaluate((n) => { const r = state.routes.find((
 // --- right-click menus: done ---
 check('the right-click menu cases log no console errors', cmErrors.length === 0, cmErrors.join(' | '));
 await cmCtx.close();
+
+// --- dated plans, the day strip, car types and the lift-truck warning (0.19.0) ---
+// The fixture as shipped, on a clock of Saturday 19 December 2026: Monday
+// 21/12 and Tuesday 22/12 have plans of their own, and the plan's own date
+// (Monday) opens.
+{
+  const devRaw = await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8');
+  const dc = await browser.newContext({ timezoneId: 'Europe/Oslo' });
+  const dp = await dc.newPage();
+  const dErrors = [];
+  dp.on('console', (m) => m.type() === 'error' && dErrors.push(m.text()));
+  dp.on('pageerror', (e) => dErrors.push(String(e)));
+  await dp.clock.setFixedTime(new Date('2026-12-19T09:00:00+01:00'));
+  await dp.goto(base, { waitUntil: 'networkidle' });
+  await dp.evaluate((t) => { localStorage.clear(); localStorage.setItem('carcoord:pref:seenUpdate', APP_VERSION); localStorage.setItem('carcoord:pref:infoHint', 'done'); localStorage.setItem('carcoord:v1', t); }, devRaw);
+  await dp.reload({ waitUntil: 'networkidle' });
+  const cards = () => dp.locator('#dayStrip .day-card').evaluateAll((els) => els.map((e) => ({
+    day: e.dataset.day, on: e.classList.contains('on'), today: e.classList.contains('today'), weekend: e.classList.contains('weekend'),
+    token: !!e.querySelector('.day-token'), chip: e.querySelector('.day-chip')?.textContent || '', label: e.getAttribute('aria-label'), pressed: e.getAttribute('aria-pressed'),
+  })));
+  const rows = () => dp.locator('#tab-plan tbody tr[data-route]').count();
+  const firstDriver = () => dp.locator('#tab-plan tbody tr').first().locator('[data-field="driver"]').inputValue();
+  let c = await cards();
+  same('the day strip shows today and the six days after it', c.map((x) => x.day), ['2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25']);
+  check('it sits beside the day\'s heading', await dp.evaluate(() => document.querySelector('.date-row #dateHead + #dayStrip') !== null));
+  check('every card is a button with a label saying the day and whether it is pre-planned', await dp.locator('#dayStrip .day-card').evaluateAll((els) => els.every((e) => e.tagName === 'BUTTON'))
+    && c[2].label === 'Monday 21/12, pre-planned' && c[4].label === 'Wednesday 23/12, nothing planned yet' && c[0].label === 'Saturday 19/12, today, nothing planned yet', JSON.stringify(c.map((x) => x.label)));
+  check('today is underlined with its chip, the weekend dimmed', c[0].today && c[0].chip === 'Today' && c[0].weekend && c[1].weekend && !c[2].weekend && c.filter((x) => x.today).length === 1);
+  same('the open day is the plan\'s own date, in hi-vis', c.filter((x) => x.on).map((x) => `${x.day}:${x.pressed}`), ['2026-12-21:true']);
+  check('the open day\'s card is hi-vis', await dp.locator('#dayStrip .day-card.on').evaluate((e) => getComputedStyle(e).backgroundColor) === 'rgb(255, 212, 0)');
+  same('the days with plans of their own carry the token, and only they', c.filter((x) => x.token).map((x) => x.day), ['2026-12-21', '2026-12-22']);
+  check('a card is 146 by 132 on a wide screen', JSON.stringify(await dp.locator('#dayStrip .day-card').first().evaluate((e) => [e.offsetWidth, e.offsetHeight])) === '[146,132]');
+  check('Monday is on screen: 15 routes, Anders on route 1', (await rows()) === 15 && (await firstDriver()) === 'Anders');
+  await dp.click('#dayStrip [data-day="2026-12-22"]');
+  check('clicking Tuesday opens Tuesday\'s plan', (await rows()) === 6 && (await firstDriver()) === 'Bjørn'
+    && (await dp.locator('#dateHead .date-big').innerText()) === 'Tuesday 22/12/2026');
+  check('the open day is this browser\'s, and never in the plan', await dp.evaluate(() => localStorage.getItem('carcoord:pref:openDay') === '2026-12-22' && JSON.parse(localStorage.getItem('carcoord:v1')).date !== '2026-12-22'));
+  check('the sheet prints Tuesday only', await dp.evaluate(() => { const t = document.getElementById('sheet').innerText; return t.includes('Bjørn') && !t.includes('Anders'); }));
+  check('the sheet carries no token, icon or strip', (await dp.locator('#sheet .day-token, #sheet svg, #sheet .day-strip').count()) === 0);
+  const code = await dp.evaluate(async () => { const { share } = await Share.decode(await Share.encode(state, 'day', openDay)); return { d: share.d, n: share.r.length }; });
+  same('the share code carries the open day only', code, { d: '2026-12-22', n: 6 });
+  await dp.click('#dayStrip [data-act="strip-step"][data-by="-1"]');
+  check('‹ opens the day before', (await dp.evaluate(() => openDay)) === '2026-12-21' && (await rows()) === 15);
+  await dp.click('#dayStrip [data-act="strip-step"][data-by="1"]');
+  // A day with nothing planned offers Start from.
+  await dp.click('#dayStrip [data-day="2026-12-23"]');
+  check('a day with no plan shows the Start from bar in place of the routes', (await rows()) === 0
+    && /^Nothing planned for Wednesday 23\/12 yet\. Start from:/.test(await dp.locator('#startFrom').innerText()));
+  same('it offers the nearest plan before it, and Empty (no Wednesday template holds routes)',
+    await dp.locator('#startFrom [data-act="start-day"]').allInnerTexts(), ["Tuesday 22/12's plan", 'Empty']);
+  check('and nothing is saved, and no token appears, before one is chosen', await dp.evaluate(() => !JSON.parse(localStorage.getItem('carcoord:v1')).routes.some((r) => r.date === '2026-12-23'))
+    && (await dp.locator('#dayStrip [data-day="2026-12-23"] .day-token').count()) === 0);
+  await dp.click('#startFrom [data-from="day"]');
+  check('starting from Tuesday\'s plan copies it, and the card gains its token', (await rows()) === 6 && (await firstDriver()) === 'Bjørn'
+    && (await dp.locator('#dayStrip [data-day="2026-12-23"] .day-token').count()) === 1);
+  check('as routes of its own: Tuesday keeps its ids', await dp.evaluate(() => { const t = dayRoutes('2026-12-22').map((r) => r.id), w = dayRoutes('2026-12-23').map((r) => r.id); return t.length === 6 && w.length === 6 && !w.some((id) => t.includes(id)); }));
+  await dp.locator('#tab-plan tbody tr').first().locator('[data-field="driver"]').fill('Wednesday Driver');
+  await dp.click('#dayStrip [data-day="2026-12-21"]');
+  await dp.click('#dayStrip [data-day="2026-12-23"]');
+  check('switching away and back finds Wednesday as left', (await firstDriver()) === 'Wednesday Driver');
+  await dp.click('#dayStrip [data-day="2026-12-22"]');
+  check('and Tuesday as it was', (await firstDriver()) === 'Bjørn');
+  await dp.click('#dayStrip [data-day="2026-12-24"]');
+  await dp.click('#startFrom [data-from="empty"]');
+  same('Empty starts the day with the nearest plan\'s route names, and nothing filled in',
+    await dp.evaluate(() => dayRoutes().map((r) => `${r.name}:${r.driver}${r.carId}${r.positionId}`)), ['1:', '2:', '3:', '4:', '5:', 'HAU 1:']);
+  // Clear acts on the open day only.
+  await dp.click('#dayStrip [data-day="2026-12-22"]');
+  await dp.click('[data-act="clear-day"]');
+  await dp.click('[data-act="clear-day"]');
+  check('Clear blanks the open day only, and keeps it open', await dp.evaluate(() => openDay === '2026-12-22' && dayRoutes().every((r) => !r.driver)
+    && dayRoutes('2026-12-21')[0].driver === 'Anders' && dayRoutes('2026-12-23')[0].driver === 'Wednesday Driver'));
+  await dp.click('#dayStrip [data-day="2026-12-21"]');
+
+  // Car types: four drawn buttons on the Cars tab, the icon in the rail and in the car cell.
+  check('a van at Spot 1 warns about nothing', !(await dp.locator('#tab-plan .problems').count()) || !(await dp.locator('#tab-plan .problems').innerText()).includes('lift truck'));
+  await dp.click('[data-act="tab"][data-tab="cars"]');
+  const carRow = dp.locator('#tab-cars tbody tr', { has: dp.locator('[data-field="reg"][value="EL 41033"]') });
+  same('each car has four type buttons, its own pressed', await carRow.locator('[data-act="set-type"]').evaluateAll((els) => els.map((e) => `${e.getAttribute('aria-label')}:${e.getAttribute('aria-pressed')}`)),
+    ['Lift truck:false', 'Van:true', 'Pickup:false', 'Car:false']);
+  check('each draws its icon, no emoji', await carRow.locator('[data-act="set-type"] svg.car-icon').count() === 4 && !/[\u{1F300}-\u{1FAFF}]/u.test(await carRow.locator('.type-chips').innerText()));
+  await carRow.locator('[data-act="set-type"][data-type="lift"]').click();
+  check('Lift truck is pressed and saved', await carRow.locator('[data-type="lift"]').getAttribute('aria-pressed') === 'true'
+    && await dp.evaluate(() => JSON.parse(localStorage.getItem('carcoord:v1')).cars.find((x) => x.reg === 'EL 41033').type === 'lift'));
+  await dp.click('[data-act="tab"][data-tab="plan"]');
+  check('the rail shows its icon', await dp.locator('#tab-plan .rail-row[data-id="car-02"] .rail-type').getAttribute('title') === 'Lift truck');
+  check('and so does the route\'s car cell', await dp.locator('#tab-plan tr[data-route="rt-02"] .car-cell-type').getAttribute('title') === 'Lift truck');
+  // The lift-truck warning: the amber box, the row, the map.
+  const liftWarn = async () => ({
+    line: (await dp.locator('#tab-plan .problems li').allInnerTexts()).includes('EL 41033 is a lift truck at Spot 2, which is marked No lift trucks'),
+    row: await dp.locator('#tab-plan tr[data-route="rt-02"]').evaluate((r) => r.classList.contains('warn')),
+    map: (await dp.locator('#planMap .parking-spot2.parking-lift').count()) === 1,
+  });
+  same('a lift truck at Spot 2: an amber line, a striped row and an outlined box', await liftWarn(), { line: true, row: true, map: true });
+  check('its row says so too', (await dp.locator('#tab-plan tr[data-route="rt-02"] .warntext').innerText()).includes('is a lift truck at Spot 2'));
+  // The picker: grouped by type, and a lift truck says when this spot is ticked.
+  await dp.locator('#tab-plan tr[data-route="rt-03"] select[data-field="carId"]').click();
+  same('the car picker groups the cars by type', await dp.locator('#picker .pick-group').allInnerTexts(), ['Lift trucks', 'Vans', 'Pickups', 'Cars']);
+  check('a lift truck says Spot 3 is ticked before it is picked', (await dp.locator('#picker .pick', { hasText: 'ZH 90458' }).innerText()).includes('No lift trucks at Spot 3'));
+  await dp.keyboard.press('Escape');
+  await dp.locator('#tab-plan tr[data-route="rt-02"] select[data-field="positionId"]').selectOption('pos-garage');
+  same('moved to the Garage, all three clear', await liftWarn(), { line: false, row: false, map: false });
+  await dp.click('[data-act="tab"][data-tab="positions"]');
+  same('on the Positions tab, Spot 1 to 3 are ticked No lift trucks', await dp.locator('#tab-positions [data-field="noLift"]').evaluateAll((els) => els.map((e) => e.checked)),
+    [true, true, true, false, false, false, false, false]);
+  await dp.locator('#tab-positions tr', { has: dp.locator('[data-field="name"][value="Garage"]') }).locator('[data-field="noLift"]').check();
+  await dp.click('[data-act="tab"][data-tab="plan"]');
+  check('ticking the Garage brings the warning back', (await dp.locator('#tab-plan .problems li').allInnerTexts()).includes('EL 41033 is a lift truck at Garage, which is marked No lift trucks'));
+  check('the dated plans log no console errors', dErrors.length === 0, dErrors.join(' | '));
+  await dc.close();
+}
+
+// The move to schema 7: a schema 6 plan's routes take its date, its cars are
+// vans, Spot 1 to 3 (read ignoring case and spaces) start ticked, nothing is
+// written until a change, and no repair is said.
+{
+  const mc = await browser.newContext({ timezoneId: 'Europe/Oslo' });
+  const mp = await mc.newPage();
+  await mp.clock.setFixedTime(new Date('2026-12-19T09:00:00+01:00'));
+  await mp.goto(base, { waitUntil: 'networkidle' });
+  const v6 = JSON.stringify({
+    schemaVersion: 6, date: '2026-12-21', qrOnSheet: false, labels: [], driverTags: [], drivers: [], driverGroups: [], templates: [], weekdayTemplates: true,
+    cars: [{ id: 'c1', reg: 'MV11111', labelId: '', note: '' }, { id: 'c2', reg: 'MV22222', labelId: '', note: '' }],
+    positions: ['Spot 1', 'spot  2', 'SPOT 3', 'Spot 4', 'Gate'].map((name, i) => ({ id: `p${i}`, name, multi: false, labelId: '', note: '' })),
+    routes: [{ id: 'r1', name: '1', driver: 'Ana', carId: 'c1', positionId: 'p0', round: '', highlight: false, gapBefore: false },
+      { id: 'r2', name: '2', driver: 'Bo', carId: 'c2', positionId: 'p3', round: '', highlight: false, gapBefore: false }],
+  });
+  await mp.evaluate((t) => { localStorage.clear(); localStorage.setItem('carcoord:pref:seenUpdate', APP_VERSION); localStorage.setItem('carcoord:pref:infoHint', 'done'); localStorage.setItem('carcoord:v1', t); }, v6);
+  await mp.reload({ waitUntil: 'networkidle' });
+  const m = await mp.evaluate(() => ({
+    days: state.routes.map((r) => r.date), planDate: 'date' in state, types: state.cars.map((c) => c.type), ticks: state.positions.map((p) => p.noLift),
+    open: openDay, token: !!document.querySelector('#dayStrip [data-day="2026-12-21"] .day-token'), notices: [...document.querySelectorAll('#notices .notice')].map((n) => n.innerText),
+  }));
+  same('a schema 6 plan: every route under its date, no plan date, every car a van, Spot 1 to 3 ticked',
+    { days: m.days, planDate: m.planDate, types: m.types, ticks: m.ticks }, { days: ['2026-12-21', '2026-12-21'], planDate: false, types: ['van', 'van'], ticks: [true, true, true, false, false] });
+  check('its day opens, with its token', m.open === '2026-12-21' && m.token);
+  check('with no repair notice and no warning', m.notices.length === 0, m.notices.join(' | '));
+  check('and nothing written until a change', (await mp.evaluate(() => localStorage.getItem('carcoord:v1'))) === v6);
+  await mp.locator('#tab-plan tbody tr').first().locator('[data-field="driver"]').fill('Anja');
+  const saved7 = JSON.parse(await mp.evaluate(() => localStorage.getItem('carcoord:v1')));
+  check('one change saves schema 7, its routes dated, no plan date', saved7.schemaVersion === 7 && !('date' in saved7) && saved7.routes.every((r) => r.date === '2026-12-21'));
+  // A route with a day that is not a real day: one repair line, on the open day.
+  await mp.evaluate(() => { const p = JSON.parse(localStorage.getItem('carcoord:v1')); p.routes[0].date = '2026-02-30'; p.routes[1].date = 'soon'; localStorage.setItem('carcoord:v1', JSON.stringify(p)); });
+  await mp.reload({ waitUntil: 'networkidle' });
+  const rep = await mp.evaluate(() => ({ days: state.routes.map((r) => r.date), open: openDay, text: document.getElementById('notices').innerText }));
+  check('routes on days that are not real are put on the open day, said once', rep.days.every((d) => d === rep.open) && (rep.text.match(/not on a real day/g) || []).length === 1, JSON.stringify(rep));
+  await mc.close();
+}
 
 // --- every colour is a token, and the paper is never dark ---
 // style.css writes colours only in custom properties, the scripts only the

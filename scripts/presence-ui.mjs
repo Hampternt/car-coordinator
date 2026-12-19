@@ -59,7 +59,9 @@ const unseal = (secret, kind, body) => {
 };
 
 // Made-up plans: dev-data.json is the repo's invented fleet.
-const DEV = await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8');
+// Its days moved to the same weekdays in 2099: a passed day would open the
+// next working day, with nothing on it.
+const DEV = (await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8')).replaceAll('2026-12-21', '2099-12-21').replaceAll('2026-12-22', '2099-12-22');
 const ROUTED = 'ws://127.0.0.1:9';   // the fake relay's address; nothing listens there
 const relay = fakeRelay();
 const BASE_SEED = { 'carcoord:pref:seenUpdate': VERSION, 'carcoord:pref:infoHint': 'done' };
@@ -101,7 +103,8 @@ const { PLAN, SCHEMA } = await (async () => {
   await p.context.close();
   return got;
 })();
-const SEED = { ...BASE_SEED, 'carcoord:v1': PLAN, 'carcoord:pref:relay': ROUTED };
+// PLAN holds no date of its own since 0.19.0: the day open is this browser's.
+const SEED = { ...BASE_SEED, 'carcoord:v1': PLAN, 'carcoord:pref:relay': ROUTED, 'carcoord:pref:openDay': '2099-12-21' };
 
 // A fresh room holding PLAN; its id and secret.
 const liveRoom = () => {
@@ -313,7 +316,7 @@ const markedAt = (pg, id, field, ms = 1000) => pageUntil(pg, ([i, f]) => {
 const layoutOf = (pg) => pg.evaluate(() => [...document.querySelectorAll('#tab-plan tbody tr, #tab-plan tbody input, #tab-plan tbody select, .rail-row')]
   .map((el) => { const b = el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map((v) => Math.round(v * 10) / 10).join(','); }).join(';') + `|${scrollX},${scrollY}`);
 {
-  const { secret } = liveRoom();
+  const { secret, k } = liveRoom();
   const a = await live(secret, { name: 'Kari', color: 'teal' });
   const b = await live(secret, { name: 'Ola', color: 'violet' });
   await pillIs(b.page, 'Shared plan: Connected \u00b7 Kari is here \u00b7 Day plan');
@@ -373,6 +376,14 @@ const layoutOf = (pg) => pg.evaluate(() => [...document.querySelectorAll('#tab-p
   check('a remote edit redraws the plan, and the marks are back on the new rows', redrawn && await markedAt(b.page, ids[7], 'carId', 1500), JSON.stringify(await marksOf(b.page)));
   same('and the focus of the one working stays where it was', await b.page.evaluate(() => [document.activeElement.closest('tr')?.dataset.route, document.activeElement.dataset.field]), [ids[5], 'round']);
   await b.page.evaluate(() => document.activeElement.blur());
+
+  // On another day (0.19.0): the other's marks are not drawn, and come back
+  // with the day.
+  await b.page.fill('#date', '22/12/2099');
+  check('on another day than the other: no marks', await pageUntil(b.page, () => !document.querySelector('.presence-row, .presence-box, [data-presence-who]'), null, 1500));
+  check('and the other is told which day this browser is on', await until(() => presenceOf(secret, k).some((m) => m.who.name === 'Ola' && m.day === '2099-12-22'), 1500));
+  await b.page.fill('#date', '21/12/2099');
+  check('back on the same day: the marks are back', await markedAt(b.page, ids[7], 'carId', 1500));
 
   // Leaving: focus gone from the plan, or on another tab with no item.
   await a.page.evaluate(() => document.activeElement.blur());

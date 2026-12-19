@@ -78,7 +78,9 @@ const deadPort = async () => {
 };
 
 // Made-up plans: dev-data.json is the repo's invented fleet.
-const DEV = await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8');
+// Its days moved to the same weekdays in 2099: a passed day would open the
+// next working day, with nothing on it.
+const DEV = (await readFile(new URL('./fixtures/dev-data.json', import.meta.url), 'utf8')).replaceAll('2026-12-21', '2099-12-21').replaceAll('2026-12-22', '2099-12-22');
 const ROUTED = 'ws://127.0.0.1:9';   // the fake relay's address; nothing listens there
 const relay = fakeRelay();
 
@@ -247,7 +249,7 @@ let created = null;   // { secret, plan }: the room the next sections join
   check('the relay holds the room under its id, and only the token\'s hash', !!stored && stored.hash === nodeCrypto.createHash('sha256').update(Buffer.from(k.token, 'base64url')).digest('hex'));
   const snap = stored && stored.snapshot && unseal(secret, 'snapshot', stored.snapshot.body);
   const onScreen = await p.page.evaluate(() => JSON.stringify(state));
-  check('its snapshot opens, with this key, to this plan', !!snap && snap.schema === 6 && JSON.stringify(snap.plan) === onScreen);
+  check('its snapshot opens, with this key, to this plan', !!snap && snap.schema === 7 && JSON.stringify(snap.plan) === onScreen);
   same('at seq 0', stored && stored.snapshot.seq, 0);
   same('the create frame carried the code', relay.sent('create', k.roomId).map((f) => f.createCode), ['test-create-code']);
   same('the invite link is this page plus #join=', await p.page.locator('#roomInvite').inputValue(), `${base}#join=${secret}`);
@@ -287,7 +289,7 @@ let created = null;   // { secret, plan }: the room the next sections join
 // ---------------------------------------------------------------------------
 // Join: the other PC opens the invite. The fragment goes at once; Not now
 // changes nothing; Take backs this plan up and puts the room's in its place.
-const OTHER = await readFile(new URL('./fixtures/shared-plan-other-pc.json', import.meta.url), 'utf8');
+const OTHER = (await readFile(new URL('./fixtures/shared-plan-other-pc.json', import.meta.url), 'utf8')).replaceAll('2026-10-09', '2099-10-09');
 const OTHER_SEED = { 'carcoord:v1': OTHER, 'carcoord:pref:seenUpdate': VERSION, 'carcoord:pref:infoHint': 'done', 'carcoord:pref:relay': ROUTED };
 const kept = (pg) => pg.evaluate(() => ({ plan: localStorage.getItem('carcoord:v1'), backups: localStorage.getItem('carcoord:backups'), room: localStorage.getItem('carcoord:pref:room') }));
 // An invite opened the way a link is: a fresh load of the page.
@@ -306,11 +308,12 @@ const dialogSays = async (pg, re, ms = 5000) => {
   const hellos = relay.sent('hello', k.roomId).length;
   await openInvite(p.page, `#join=${secret}`);
   check('the invite is stripped from the address bar', await href(p.page) === base, await href(p.page));
-  check('an invite opens the offer, with a preview', await dialogSays(p.page, /Join this shared plan\?[\s\S]*holds 15 routes/), await p.page.locator('#roomDlg').innerText().catch(() => 'no dialog'));
+  check('an invite opens the offer, with a preview', await dialogSays(p.page, /Join this shared plan\?[\s\S]*holds 21 routes/), await p.page.locator('#roomDlg').innerText().catch(() => 'no dialog'));
   const offer = await p.page.locator('#roomDlg').innerText();
   check('which says it replaces everything, and that a backup is taken first', /Taking it replaces everything on screen[\s\S]*Backups first/.test(offer));
   check('and names the cars, templates and day groups only on this PC, as staying in that Backup',
     /kept in that Backup/.test(offer) && /Cars: ZZ 90001, ZZ 90002/.test(offer) && /Templates: Holiday rota/.test(offer) && /Day groups: Night crew/.test(offer) && /Positions: Back yard/.test(offer), offer);
+  check('and the days only this PC has planned', /Planned days: 09\/10\/2099/.test(offer), offer);
   check('but not what the shared plan has too', !/EL 41027/.test(offer) && !/Templates:[^\n]*Saturday/.test(offer));
   check('opening the offer said hello to the room, once', relay.sent('hello', k.roomId).length === hellos + 1);
   check('nothing is kept before the answer', (await kept(p.page)).room === null && (await pill(p.page).count()) === 0);
@@ -331,13 +334,13 @@ const dialogSays = async (pg, re, ms = 5000) => {
   // Pasted into the address bar of the open page: only the fragment changes,
   // and Esc is Not now as well.
   await p.page.evaluate((h) => { location.hash = h; }, `#join=${secret}`);
-  await dialogSays(p.page, /holds 15 routes/);
+  await dialogSays(p.page, /holds 21 routes/);
   await p.page.keyboard.press('Escape');
   check('an invite pasted into the open page is offered and stripped as well', await href(p.page) === base, await href(p.page));
   check('Esc on the offer changes nothing either', JSON.stringify(await kept(p.page)) === JSON.stringify(before));
 
   await openInvite(p.page, `#join=${secret}`);
-  await dialogSays(p.page, /holds 15 routes/);
+  await dialogSays(p.page, /holds 21 routes/);
   await p.page.click('[data-act="room-take"]');
   const after = await kept(p.page);
   same('Take: the room is kept under carcoord:pref:room', after.room, secret);
@@ -385,8 +388,8 @@ let pushed = null;   // { id, plan } for the Restore section
   const v = room.versions[room.versions.length - 1];
   const aPlan = await a.page.evaluate(() => JSON.stringify(state));
   const lab = unseal(secret, 'label', v.label);
-  check('the relay holds its name sealed as a label, with a fresh nonce', lab.schema === 6 && lab.name === 'Monday final' && /^[0-9a-f]{32}$/.test(lab.nonce) && Object.keys(lab).length === 3, JSON.stringify(lab));
-  check('and its plan sealed as a version, as it is on screen, with the label\'s name and nonce', JSON.stringify(unseal(secret, 'version', v.body)) === JSON.stringify({ schema: 6, plan: JSON.parse(aPlan), name: 'Monday final', nonce: lab.nonce }));
+  check('the relay holds its name sealed as a label, with a fresh nonce', lab.schema === 7 && lab.name === 'Monday final' && /^[0-9a-f]{32}$/.test(lab.nonce) && Object.keys(lab).length === 3, JSON.stringify(lab));
+  check('and its plan sealed as a version, as it is on screen, with the label\'s name and nonce', JSON.stringify(unseal(secret, 'version', v.body)) === JSON.stringify({ schema: 7, plan: JSON.parse(aPlan), name: 'Monday final', nonce: lab.nonce }));
   check('which a snapshot key does not open', (() => { try { unseal(secret, 'snapshot', v.body); return false; } catch { return true; } })());
   check('the room\'s snapshot is now the pushed plan, so a later Take gets it', JSON.stringify(unseal(secret, 'snapshot', room.snapshot.body).plan) === aPlan);
   check('the other browser sees it in its list, without a reload', await b.page.waitForFunction(() => [...document.querySelectorAll('#roomCard .room-v-name')].some((n) => n.textContent === 'Monday final'), null, { timeout: 5000 }).then(() => true, () => false));
@@ -475,13 +478,13 @@ let pushed = null;   // { id, plan } for the Restore section
 {
   const secret = newSecret();
   const k = keysOf(secret);
-  const newer = { ...created.plan, schemaVersion: 7, aFieldFromTheFuture: true };
+  const newer = { ...created.plan, schemaVersion: 8, aFieldFromTheFuture: true };
   const older = pushed.plan;
   relay.makeRoom(k.roomId, k.token, {
-    snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 7, plan: newer }) },
+    snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 8, plan: newer }) },
     versions: [
       versionOf(secret, 'Old one', older),
-      versionOf(secret, 'From the future', newer, 7),
+      versionOf(secret, 'From the future', newer, 8),
     ],
   });
   // Opened as an invite first: it cannot be taken.
@@ -628,7 +631,7 @@ const live = async (seed, secret) => {
   check('and saved there', await b.page.evaluate(() => JSON.parse(localStorage.getItem('carcoord:v1')).routes[2].driver === 'Live Lena'));
   const sent = ops();
   same('the relay holds it as one op: one field, with what it was', sent.map((o) => o.changes), [[{ op: 'set', kind: 'route', id: 'rt-03', field: 'driver', value: 'Live Lena', was }]]);
-  check('sealed with this build\'s schema and an id of its own', sent[0].schema === 6 && /^[0-9a-f]{16}$/.test(sent[0].oid));
+  check('sealed with this build\'s schema and an id of its own', sent[0].schema === 7 && /^[0-9a-f]{16}$/.test(sent[0].oid));
   check('nothing but ops was written for it', relay.sent('snapshot', k.roomId).length === 0 && relay.sent('version', k.roomId).length === 0);
   check('the sender\'s pending edit is confirmed by its ack', await a.page.waitForFunction(() => room.rep.queue.length === 0 && room.rep.seq === 1, null, { timeout: 3000 }).then(() => true, () => false));
 
@@ -654,7 +657,7 @@ const live = async (seed, secret) => {
   // Catch up: a newcomer's Take gets every edit made since the last snapshot.
   const j = await profile({ items: OTHER_SEED });
   await openInvite(j.page, `#join=${secret}`);
-  check('a room holding edits is offered with Take', await dialogSays(j.page, /Join this shared plan\?[\s\S]*holds 15 routes/) && (await j.page.locator('[data-act="room-take"]').count()) === 1, await j.page.locator('#roomDlg').innerText().catch(() => ''));
+  check('a room holding edits is offered with Take', await dialogSays(j.page, /Join this shared plan\?[\s\S]*holds 21 routes/) && (await j.page.locator('[data-act="room-take"]').count()) === 1, await j.page.locator('#roomDlg').innerText().catch(() => ''));
   await j.page.click('[data-act="room-take"]');
   await pillSays(j.page, 'Connected');
   same('a newcomer\'s Take gets every edit made since the snapshot', JSON.parse(await planOf(j.page)).routes.map((r) => [r.driver, r.highlight, r.round]), both.routes.map((r) => [r.driver, r.highlight, r.round]));
@@ -667,6 +670,72 @@ const live = async (seed, secret) => {
   check('and three browsers end on one plan', await converged(a.page, j.page) && await converged(b.page, j.page));
   same('live: no console errors', [...a.errors, ...b.errors, ...j.errors], []);
   for (const x of [a, b, j]) await x.context.close();
+}
+
+// Dated plans (0.19.0): a day planned on one PC reaches the other, with its
+// token, and each PC stays on its own day; the open day is never sent.
+{
+  const { secret, ops } = liveRoom();
+  const a = await live(SEED, secret);
+  const b = await live(SEED, secret);
+  const day = (pg) => pg.evaluate(() => openDay);
+  check('both open on the plan\'s Monday', (await day(a.page)) === '2099-12-21' && (await day(b.page)) === '2099-12-21');
+  await a.page.fill('#date', '23/12/2099');
+  await a.page.waitForSelector('#startFrom');
+  await a.page.click('#startFrom [data-act="start-day"][data-from="day"]');
+  const reached = await b.page.waitForFunction(() => state.routes.filter((r) => r.date === '2099-12-23').length === 6, null, { timeout: 3000 }).then(() => true, () => false);
+  check('Wednesday planned on one PC reaches the other', reached);
+  check('and the other stays on its own day, its screen as it was', (await day(b.page)) === '2099-12-21' && (await b.page.locator('#tab-plan tbody tr[data-route]').count()) === 15);
+  await b.page.fill('#date', '24/12/2099');
+  check('where Wednesday\'s card carries its token', (await b.page.locator('#dayStrip [data-day="2099-12-23"] .day-token').count()) === 1);
+  await b.page.fill('#date', '21/12/2099');
+  // Both edit, each on a day of their own.
+  await routeBox(a.page, 0, 'driver').fill('Wednesday Wenche');
+  await routeBox(b.page, 0, 'driver').fill('Monday Mona');
+  check('both edits land on both PCs', await converged(a.page, b.page));
+  const both = JSON.parse(await planOf(a.page));
+  check('each on its own day', both.routes.find((r) => r.date === '2099-12-23').driver === 'Wednesday Wenche' && both.routes.find((r) => r.date === '2099-12-21').driver === 'Monday Mona');
+  check('and neither PC was moved to the other\'s day', (await day(a.page)) === '2099-12-23' && (await day(b.page)) === '2099-12-21');
+  // Opening a day by its card or a step writes nothing, so who is in stays
+  // as it was on both PCs.
+  await converged(a.page, b.page);
+  const crew = (pg) => pg.evaluate(() => state.drivers.map((d) => `${d.name}:${d.available}`).join());
+  const crewB = await crew(b.page);
+  const opsBefore = ops().length;
+  await a.page.click('#dayStrip [data-day="2099-12-22"]');
+  await a.page.click('#dayStrip [data-act="strip-step"][data-by="1"]');
+  await wait(1200);
+  check('a card or a step on one PC leaves the other\'s crew as it was, and sends nothing', (await crew(b.page)) === crewB && ops().length === opsBefore && (await day(a.page)) === '2099-12-23', `${ops().length - opsBefore} ops`);
+  check('no op carries an open day or a plan-wide date', ops().every((o) => o.changes.every((c) => !(c.kind === 'meta' && c.field === 'date'))), JSON.stringify(ops().map((o) => o.changes.map((c) => `${c.op}:${c.kind}:${c.field || ''}`))));
+  same('dated plans: no console errors', [...a.errors, ...b.errors], []);
+  for (const x of [a, b]) await x.context.close();
+}
+
+// A base kept by 0.18.0 (schema 6), meeting a room the other PC has already
+// written to at schema 7: the move's defaults are not edits, so nothing is
+// sent and the other's lift truck stays one.
+{
+  const v6 = JSON.parse(JSON.stringify(created.plan));
+  v6.schemaVersion = 6;
+  v6.date = '2099-12-21';
+  v6.routes = v6.routes.filter((r) => r.date === '2099-12-21').map(({ date, ...r }) => r);
+  v6.cars = v6.cars.map(({ type, ...c }) => c);
+  v6.positions = v6.positions.map(({ noLift, ...x }) => x);
+  const secret = newSecret();
+  const k = keysOf(secret);
+  relay.makeRoom(k.roomId, k.token, {
+    seq: 1,
+    snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 6, plan: v6 }) },
+    ops: [{ seq: 1, body: seal(secret, 'op', { schema: 7, oid: 'b'.repeat(16), changes: [{ op: 'set', kind: 'car', id: 'car-01', field: 'type', value: 'lift', was: 'van' }] }) }],
+  });
+  const ops = () => (relay.rooms.get(k.roomId).ops || []).map((o) => ({ seq: o.seq, ...unseal(secret, 'op', o.body) }));
+  const a = await live({ ...SEED, 'carcoord:v1': JSON.stringify(v6), 'carcoord:roomBase': JSON.stringify({ room: k.roomId, seq: 0, plan: v6, holds: [], times: [] }) }, secret);
+  await wait(1200);
+  check('an old base: the update\'s defaults are not sent as edits', ops().length === 1, JSON.stringify(ops().slice(1).map((o) => o.changes.map((c) => `${c.op}:${c.kind}:${c.field || ''}`))));
+  check('the other PC\'s lift truck stays one', await a.page.evaluate(() => state.cars.find((c) => c.id === 'car-01').type) === 'lift');
+  check('and nothing is flagged as changed by both', await a.page.evaluate(() => !room || !room.flags.length) && await a.page.evaluate(() => !room.review));
+  same('old base: no console errors', a.errors, []);
+  await a.context.close();
 }
 
 // Offline and reload: the room's plan as confirmed is kept beside the plan,
@@ -780,7 +849,7 @@ const routeRow = (pg, id) => pg.locator(`#tab-plan tbody tr[data-route="${id}"]`
   same('and the caret stayed at the end of what was typed', f && f.sel, [(start + typed).length, (start + typed).length]);
   const aPlan = JSON.parse(await planOf(a.page));
   check('every one of the other\'s edits is on this screen', aPlan.routes.find((r) => r.id === 'rt-03').round === '5' && aPlan.routes.find((r) => r.id === 'rt-04').driver === 'Neighbour Nina'
-    && aPlan.routes[1].id === 'rt-01' && aPlan.routes.length === 16 && aPlan.routes.find((r) => r.id === 'rt-02').highlight === true, JSON.stringify(aPlan.routes.map((r) => r.id)));
+    && aPlan.routes[1].id === 'rt-01' && aPlan.routes.length === 22 && aPlan.routes.find((r) => r.id === 'rt-02').highlight === true, JSON.stringify(aPlan.routes.map((r) => r.id)));
   await a.page.keyboard.press('Escape');
   check('and both end on one plan', await converged(a.page, b.page));
 
@@ -790,7 +859,7 @@ const routeRow = (pg, id) => pg.locator(`#tab-plan tbody tr[data-route="${id}"]`
   await b.page.click('[data-act="add-route"]');
   await wait(600);
   relay.releaseWrites();
-  check('two routes added at once: both kept, in the same order on both', await converged(a.page, b.page) && JSON.parse(await planOf(a.page)).routes.length === 18);
+  check('two routes added at once: both kept, in the same order on both', await converged(a.page, b.page) && JSON.parse(await planOf(a.page)).routes.length === 24);
 
   // The same field: typed in here, changed there. The box is never rewritten;
   // what is typed wins on leaving it, and the other value goes into the mark.
@@ -891,7 +960,7 @@ const routeRow = (pg, id) => pg.locator(`#tab-plan tbody tr[data-route="${id}"]`
   same('a note changed there: only its box is redrawn here', [await a.page.evaluate(() => window.__renders), await a.page.locator(`#tab-cars [data-kind="car"][data-id="${carId}"][data-field="note"]`).inputValue()], [0, 'Patched in place']);
 
   // An open dialog that goes stale says so, and is drawn from the plan as it is.
-  const code = await a.page.evaluate(() => Share.encode(state, 'day'));
+  const code = await a.page.evaluate(() => Share.encode(state, 'day', openDay));
   await b.page.click('[data-act="tab"][data-tab="data"]');
   await b.page.fill('#shareIn', code);
   await b.page.click('[data-act="share-read"]');
@@ -1047,7 +1116,7 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
   await b.page.waitForSelector('#roomCard [data-act="room-look"]');
 
   // A share code.
-  const code = await b.page.evaluate(() => Share.encode({ ...state, routes: state.routes.map((r) => ({ ...r, driver: `Coded ${r.name}` })) }, 'day'));
+  const code = await b.page.evaluate(() => Share.encode({ ...state, routes: state.routes.map((r) => ({ ...r, driver: `Coded ${r.name}` })) }, 'day', openDay));
   let n = ops().length;
   await b.page.fill('#shareIn', code);
   await b.page.click('[data-act="share-read"]');
@@ -1057,8 +1126,12 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
   await quiet('Cancel on it', n);
   await b.page.click('[data-act="share-read"]');
   await b.page.click('[data-act="share-apply"]');
-  check('Load it: Backups first', (await newestBackup(b.page)).label === 'Loading a shared list');
-  check('and the other screen has the loaded list', await a.page.waitForFunction(() => state.routes.every((r) => r.driver === `Coded ${r.name}`), null, { timeout: 4000 }).then(() => true, () => false) && await converged(a.page, b.page));
+  // Its own backup, unless the newest already holds the plan as it was (a
+  // backup the same as the newest is not taken twice).
+  const loadedBackup = await newestBackup(b.page);
+  check('Load it: Backups first', (loadedBackup.label === 'Loading a shared list' || JSON.parse(loadedBackup.json).routes.every((r) => !r.driver.startsWith('Coded ')))
+    && (await b.page.evaluate(() => JSON.parse(localStorage.getItem('carcoord:backups')).length)) > 0, loadedBackup.label);
+  check('and the other screen has the loaded list', await a.page.waitForFunction(() => dayRoutes().every((r) => r.driver === `Coded ${r.name}`), null, { timeout: 4000 }).then(() => true, () => false) && await converged(a.page, b.page));
 
   // A version, from Look first, and from the list.
   n = ops().length;
@@ -1143,7 +1216,7 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
 
   const j = await profile({ items: OTHER_SEED });
   await openInvite(j.page, `#join=${secret}`);
-  await dialogSays(j.page, /holds 15 routes/);
+  await dialogSays(j.page, /holds 21 routes/);
   await j.page.click('[data-act="room-take"]');
   await pillSays(j.page, 'Connected');
   same('a newcomer still gets the full plan', await planOf(j.page), await planOf(a.page));
@@ -1196,7 +1269,7 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
   await a.page.click('[data-act="add-route"]');
   check('a route added by the other: it counts 16, and says the plan changed', await b.page.waitForFunction(() => /Replaces your 16 routes/.test(document.querySelector('#notices .tpl-says')?.innerText || '') && /changed while this was open/.test(document.getElementById('notices').innerText), null, { timeout: 3000 }).then(() => true, () => false), await says());
   await b.page.locator('#notices [data-act="load-template"]').click();
-  check('Load acts on the plan as it is now: its Backup holds the 16 routes', JSON.parse(JSON.parse(await b.page.evaluate(() => localStorage.getItem('carcoord:backups')))[0].json).routes.length === 16);
+  check('Load acts on the plan as it is now: its Backup holds the 16 routes', JSON.parse(JSON.parse(await b.page.evaluate(() => localStorage.getItem('carcoord:backups')))[0].json).routes.length === 22);
   check('and the loaded template reaches the other screen', await converged(a.page, b.page));
   same('the rest of the table: no console errors', [...a.errors, ...b.errors], []);
   await a.context.close();
@@ -1328,7 +1401,7 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
 {
   const { secret, k, ops } = liveRoom();
   const a = await live(SEED, secret);
-  const newer = { schema: 7, oid: 'f'.repeat(16), changes: [{ op: 'set', kind: 'route', id: 'rt-01', field: 'driver', value: 'From The Future' }] };
+  const newer = { schema: 8, oid: 'f'.repeat(16), changes: [{ op: 'set', kind: 'route', id: 'rt-01', field: 'driver', value: 'From The Future' }] };
   await a.page.evaluate((body) => room.conn.send({ type: 'op', body }), seal(secret, 'op', newer));
   const b = await profile({ items: inRoom(SEED, secret) });
   check('a room holding an op of a newer schema: Update the app', await pillSays(b.page, 'Update the app'), await pill(b.page).textContent().catch(() => 'no pill'));
@@ -1385,7 +1458,7 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
   const a = await live(SEED, secret);
   const b = await live(SEED, secret);
   await a.page.click('[data-act="add-route"]');
-  const added = await a.page.evaluate(() => state.routes.at(-1).id);
+  const added = await a.page.evaluate(() => dayRoutes().at(-1).id);
   check('own edit: the added route reaches the other browser', await b.page.waitForFunction((id) => state.routes.some((r) => r.id === id), added, { timeout: 3000 }).then(() => true, () => false));
   await a.page.waitForFunction(() => room.rep.queue.length === 0 && room.rep.seq === 1, null, { timeout: 3000 });
   await wait(300);
@@ -1646,7 +1719,10 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
   check('and beside the hold\'s Load the file', holdCard.includes(BOTH), holdCard);
   await a.page.click('[data-act="file-keep-file"]');
   check('Load the file: the other screen has the file\'s plan within a second or so', await b.page.waitForFunction(() => state.routes[0].driver === 'From The File', null, { timeout: 1500 }).then(() => true, () => false));
-  check('Backups first, as before', /Before loading the save file/.test(JSON.parse(await a.page.evaluate(() => localStorage.getItem('carcoord:backups')))[0].label));
+  // Its own backup, unless the newest already holds the plan as it was (a
+  // backup the same as the newest is not taken twice).
+  const fileBackup = JSON.parse(await a.page.evaluate(() => localStorage.getItem('carcoord:backups')))[0];
+  check('Backups first, as before', /Before loading the save file/.test(fileBackup.label) || JSON.parse(fileBackup.json).routes[0].driver !== 'From The File', fileBackup.label);
   await a.page.evaluate(() => Object.assign(Store.file, { handle: null, name: '', hold: null }));
   same('save file in a room: no console errors', [...a.errors, ...b.errors], []);
   for (const x of [a, b]) await x.context.close();
@@ -1794,7 +1870,7 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
   const secret = newSecret();
   const k = keysOf(secret);
   const evil = '<img src=x onerror="window.__xss=1">';
-  const plan = { ...created.plan, date: evil };
+  const plan = { ...created.plan, date: evil, routes: created.plan.routes.map((r) => ({ ...r, date: evil })) };
   relay.makeRoom(k.roomId, k.token, {
     snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 6, plan }) },
     versions: [versionOf(secret, `${evil} name`, plan)],
@@ -1832,7 +1908,7 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
       // 2: a body with no name or nonce at all.
       { label: seal(secret, 'label', { schema: 6, name: 'Unbound' }), body: seal(secret, 'version', { schema: 6, plan: swapped }) },
       // 3: an envelope of this build's schema round a newer plan.
-      versionOf(secret, 'Newer inside', { ...swapped, schemaVersion: 7 }),
+      versionOf(secret, 'Newer inside', { ...swapped, schemaVersion: 8 }),
     ],
   });
   const p = await profile({ items: inRoom(SEED, secret) });
@@ -1867,7 +1943,7 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
   // A snapshot whose plan is newer than its envelope: the offer has no Take.
   const secret2 = newSecret();
   const k2 = keysOf(secret2);
-  relay.makeRoom(k2.roomId, k2.token, { snapshot: { seq: 0, body: seal(secret2, 'snapshot', { schema: 6, plan: { ...plan, schemaVersion: 7 } }) } });
+  relay.makeRoom(k2.roomId, k2.token, { snapshot: { seq: 0, body: seal(secret2, 'snapshot', { schema: 6, plan: { ...plan, schemaVersion: 8 } }) } });
   const j = await profile({ items: OTHER_SEED });
   const before = await kept(j.page);
   await openInvite(j.page, `#join=${secret2}`);
@@ -2010,17 +2086,14 @@ const clockAt = (hhmm) => new Date(`${today}T${hhmm}:00`).getTime();
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(old.base, { waitUntil: 'networkidle' });
     same('the old copy is really 0.16.0', await page.evaluate(() => APP_VERSION), '0.16.0');
-    check('0.16.0 in the room: Connected', await pillSays(page, 'Connected'), await pill(page).textContent().catch(() => 'no pill'));
+    // Since 0.19.0 the room holds dated routes, car types and ticks, which
+    // 0.16.0 would drop: it only reads, and says to update.
+    check('0.16.0 in a room this build writes: Update the app', await pillSays(page, 'Update the app'), await pill(page).textContent().catch(() => 'no pill'));
     await routeBox(a.page, 2, 'driver').fill('Timed For Old');
     await until(() => ops().length === 1);
     check('this build\'s op carries a time', Number.isFinite(ops()[0].at));
-    check('0.16.0 applies it', await page.waitForFunction(() => state.routes[2].driver === 'Timed For Old', null, { timeout: 5000 }).then(() => true, () => false));
-    check('and still follows the room, not read-only', await pillSays(page, 'Connected', 1000) && await page.evaluate(() => roomLive()));
-    await routeBox(page, 3, 'driver').fill('Untimed From Old');
-    await until(() => ops().length === 2);
-    check('0.16.0\'s own op carries no time', !('at' in ops()[1]));
-    check('and this build applies it', await a.page.waitForFunction(() => state.routes[3].driver === 'Untimed From Old', null, { timeout: 5000 }).then(() => true, () => false));
-    check('both end on one plan', await converged(a.page, page));
+    await wait(1000);
+    check('0.16.0 does not apply it, and sends nothing', !(await page.evaluate(() => state.routes.some((r) => r.driver === 'Timed For Old'))) && ops().length === 1);
     same('0.16.0: no page errors', [...errors, ...a.errors], []);
     await context.close();
     await a.context.close();

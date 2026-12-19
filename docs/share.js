@@ -45,11 +45,15 @@ const Share = (() => {
   /* ---------- state -> payload ---------- */
   const nameOf = (list, id) => { const x = list.find((i) => i.id === id); return x ? (x.reg || x.name) : ''; };
 
-  function pack(state, mode) {
+  // One day's plan: every route carries its date, and a code holds the routes
+  // of `day` only. A plan from before dated routes has one date for all.
+  function pack(state, mode, day = state.date) {
+    const routes = (state.routes || []).filter((r) => !r.date || r.date === day);
+    const used = (list, field) => list.filter((x) => routes.some((r) => r[field] === x.id));
     const out = {
       v: 1,
-      d: state.date,
-      r: state.routes.map((r) => [
+      d: day,
+      r: routes.map((r) => [
         r.name,
         r.driver,
         nameOf(state.cars, r.carId),
@@ -65,12 +69,17 @@ const Share = (() => {
       // Names of the shared positions this plan uses. Without it the receiving
       // PC recreates a Garage as single-occupancy and reports the plan it was
       // just handed as a clash.
-      m: state.positions.filter((p) => p.multi && state.routes.some((r) => r.positionId === p.id)).map((p) => p.name),
+      m: used(state.positions, 'positionId').filter((p) => p.multi).map((p) => p.name),
+      // The day's cars that are not vans, as [registration, type], and the
+      // spots it uses that are ticked No lift trucks. Appended, so an older
+      // build reading this code ignores both.
+      k: used(state.cars, 'carId').filter((c) => c.type && c.type !== 'van').map((c) => [c.reg, c.type]),
+      n: used(state.positions, 'positionId').filter((p) => p.noLift === true).map((p) => p.name),
     };
     if (mode === 'all') {
       out.l = state.labels.map((l) => [l.name, l.color]);
-      out.c = state.cars.map((c) => [c.reg, nameOf(state.labels, c.labelId), c.note]);
-      out.p = state.positions.map((p) => [p.name, p.multi ? 1 : 0, nameOf(state.labels, p.labelId), p.note]);
+      out.c = state.cars.map((c) => [c.reg, nameOf(state.labels, c.labelId), c.note, c.type || 'van']);
+      out.p = state.positions.map((p) => [p.name, p.multi ? 1 : 0, nameOf(state.labels, p.labelId), p.note, p.noLift === true ? 1 : 0]);
       // The roster and its groups are standing lists like the fleet, so they
       // travel with "everything" and never with a day plan. A group's members
       // go by name for the same reason a route's car does.
@@ -80,8 +89,8 @@ const Share = (() => {
     return out;
   }
 
-  async function encode(state, mode) {
-    const json = JSON.stringify(pack(state, mode));
+  async function encode(state, mode, day) {
+    const json = JSON.stringify(pack(state, mode, day));
     const bytes = new TextEncoder().encode(json);
     if (!canCompress()) return TAG_RAW + toB64url(bytes);
     return TAG + toB64url(await pump(bytes, new CompressionStream('deflate-raw')));
@@ -116,7 +125,7 @@ const Share = (() => {
     const rowsOk = (v) => v === undefined || (Array.isArray(v) && v.every(Array.isArray));
     const namesOk = (v) => v === undefined || Array.isArray(v);
     if (!json.r.every(Array.isArray) || !rowsOk(json.l) || !rowsOk(json.c) || !rowsOk(json.p)
-      || !rowsOk(json.dr) || !rowsOk(json.dg) || !namesOk(json.m)) {
+      || !rowsOk(json.dr) || !rowsOk(json.dg) || !namesOk(json.m) || !rowsOk(json.k) || !namesOk(json.n)) {
       return { error: 'That list is damaged \u2014 some of it went missing in the copy. Ask for it again.' };
     }
     return { share: json };
@@ -135,7 +144,15 @@ const Share = (() => {
      smuggle CSS onto someone else's screen. The same shapes store.js checks
      when it reads saved data, for the same reason. */
   const COLOUR = /^#[0-9a-f]{6}$/i;
-  const DATE = /^\d{4}-\d{2}-\d{2}$/;
+  // A day the calendar has, as Store.isDay reads it: 2026-02-30 is not one.
+  const isDay = (v) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof v === 'string' ? v : '');
+    if (!m) return false;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+    return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
+  };
+  const TYPES = ['lift', 'van', 'pickup', 'car'];
+  const type = (v) => (TYPES.includes(v) ? v : 'van');
   const str = (v) => (typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v));
   const colour = (v) => (COLOUR.test(str(v)) ? str(v) : '#c62828');
 
@@ -182,21 +199,22 @@ const Share = (() => {
 
     if (mode === 'all' && share.c) {
       const labels = labelIdByName();
-      for (const [reg, labelName, note] of share.c) {
+      for (const [reg, labelName, note, kind] of share.c) {
         const at = next.cars.find((c) => key(c.reg) === key(reg));
         const labelId = labelName ? (labels.get(key(labelName)) || '') : '';
-        if (at) { at.labelId = labelId; at.note = str(note); }
-        else next.cars.push({ id: uid(), reg: str(reg), labelId, note: str(note) });
+        // A code from before car types says nothing of them: the car keeps its own.
+        if (at) { at.labelId = labelId; at.note = str(note); if (kind !== undefined) at.type = type(kind); }
+        else next.cars.push({ id: uid(), reg: str(reg), labelId, note: str(note), type: type(kind) });
       }
     }
 
     if (mode === 'all' && share.p) {
       const labels = labelIdByName();
-      for (const [name, multi, labelName, note] of share.p) {
+      for (const [name, multi, labelName, note, noLift] of share.p) {
         const at = next.positions.find((p) => key(p.name) === key(name));
         const labelId = labelName ? (labels.get(key(labelName)) || '') : '';
-        if (at) { at.multi = !!multi; at.labelId = labelId; at.note = str(note); }
-        else next.positions.push({ id: uid(), name: str(name), multi: !!multi, labelId, note: str(note) });
+        if (at) { at.multi = !!multi; at.labelId = labelId; at.note = str(note); if (noLift !== undefined) at.noLift = !!noLift; }
+        else next.positions.push({ id: uid(), name: str(name), multi: !!multi, labelId, note: str(note), noLift: !!noLift });
       }
     }
 
@@ -224,20 +242,24 @@ const Share = (() => {
     const findCar = (reg) => next.cars.find((c) => key(c.reg) === key(reg));
     const findPos = (name) => next.positions.find((p) => key(p.name) === key(name));
 
+    const types = new Map((share.k || []).map(([reg, kind]) => [key(reg), type(kind)]));
+    const noLift = new Set((share.n || []).map(key));
+
     // A date that is not a date would print as "//" across the top of the
-    // sheet, so the day on screen is kept instead.
-    next.date = DATE.test(str(share.d)) ? share.d : next.date;
-    next.routes = share.r.map(([name, driver, rawReg, rawPos, flags, round]) => {
+    // sheet, so the day on screen is taken instead. The code's routes replace
+    // that day's, and every other day's stay as they are.
+    const day = isDay(share.d) ? share.d : opts.day;
+    const incoming = share.r.map(([name, driver, rawReg, rawPos, flags, round]) => {
       const reg = str(rawReg);
       const pos = str(rawPos);
       let car = reg ? findCar(reg) : null;
       if (reg && !car) {
-        if (addMissing) { car = { id: uid(), reg, labelId: '', note: '' }; next.cars.push(car); }
+        if (addMissing) { car = { id: uid(), reg, labelId: '', note: '', type: types.get(key(reg)) || 'van' }; next.cars.push(car); }
         else if (!skipped.cars.includes(reg)) skipped.cars.push(reg);
       }
       let position = pos ? findPos(pos) : null;
       if (pos && !position) {
-        if (addMissing) { position = { id: uid(), name: pos, multi: shared.has(key(pos)), labelId: '', note: '' }; next.positions.push(position); }
+        if (addMissing) { position = { id: uid(), name: pos, multi: shared.has(key(pos)), labelId: '', note: '', noLift: noLift.has(key(pos)) }; next.positions.push(position); }
         else if (!skipped.positions.includes(pos)) skipped.positions.push(pos);
       }
       return {
@@ -245,10 +267,15 @@ const Share = (() => {
         carId: car ? car.id : '', positionId: position ? position.id : '',
         round: str(round),                     // absent in codes from before rounds existed
         highlight: !!(flags & HI), gapBefore: !!(flags & GAP),
+        date: day,
       };
     });
+    const others = next.routes.filter((r) => r.date !== day);
+    const first = next.routes.findIndex((r) => r.date === day);
+    const at = first < 0 ? others.length : next.routes.slice(0, first).filter((r) => r.date !== day).length;
+    next.routes = [...others.slice(0, at), ...incoming, ...others.slice(at)];
 
-    return { state: next, skipped };
+    return { state: next, skipped, day };
   }
 
   /* ---------- link ---------- */
