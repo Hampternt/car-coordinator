@@ -1,6 +1,6 @@
 # Day cards, plan ahead, and car types
 
-**Status:** approved (2026-12-19, owner). Building on `day-cards-and-car-types`.
+**Status:** built (2026-12-19) on `day-cards-and-car-types`, as 0.19.0; awaiting the migration review and smoke load.
 
 Supersedes the October draft `manifests/2026-10-09-car-types.md` (two types,
 lift *spots*); its migration notes still apply where they are not changed here.
@@ -218,4 +218,110 @@ Load the test data: on the Data tab, **Import** `scripts/fixtures/dev-data.json`
 
 ## Built
 
-*(written once at handover)*
+*(2026-12-19, on `day-cards-and-car-types`; released as 0.19.0, `must: true`)*
+
+**What changed**
+
+- **Saved plan (schema 6 → 7, `docs/store.js`).** Every route carries its
+  `date`. Undated routes take the plan's old date, else the open day; a date
+  that is not a real day is put on the open day and said once. The plan-wide
+  `date` goes. Cars gain `type` (default `van`); positions gain `noLift`,
+  ticked when the name reads Spot 1, 2 or 3 (case and spaces ignored). Nothing
+  is written until a change, and an old plan opens on its own date with its
+  token. Which day is open is a per-browser pref (`carcoord:pref:openDay`),
+  never in the plan.
+- **Plan tab (`docs/app.js`, `docs/style.css`).** The day strip sits in a
+  `.date-row` beside the heading: today plus six days, 146×132 buttons with
+  aria-labels, ‹ › to step, open day hi-vis, today underlined with its chip,
+  weekends dimmed, the steel token on days with routes. It wraps below the
+  heading when there is no room beside it. A day with no routes shows the
+  Start from bar (its weekday template, the nearest plan, Empty) in place of
+  the table. Every day-plan reader (table, warnings, picker, rail, map,
+  sheet, share code, Clear, templates, the week) works on the open day's
+  routes only. Set to tomorrow, the Date box and Keep move the open day; a
+  passed day moves to the next working day on open, its plan kept under its
+  own date.
+- **Car types.** Four drawn SVG icons (lift truck, van, pickup, car) as
+  buttons in a new Type column on the Cars tab, and beside the car in the
+  rail and in each route's car cell. The car picker groups by type with
+  headings, A to Z in each.
+- **Lift-truck warning.** A No lift trucks column on the Positions tab. A
+  lift truck at a ticked position adds "⟨reg⟩ is a lift truck at ⟨spot⟩,
+  which is marked No lift trucks" to the amber box, stripes the row, warns
+  in the car cell, outlines the map box (`.parking-lift`), and the picker
+  says "No lift trucks at ⟨spot⟩" before it is picked. Never blocks.
+- **Shared plan (`docs/sync.js`, `docs/presence.js`, `roomPatch`).** Dated
+  routes travel as ordinary route fields; undated routes arriving from a room
+  are stamped with the plan's date (or the open day) and the plan-wide date
+  is deleted once. The join/Look first preview says "has plans for N days,
+  A to B". Presence carries `day`; marks show only when both are on the
+  same day. Each PC stays on its own day.
+- **Share codes (`docs/share.js`).** A code carries the open day only, plus
+  the types of its non-van cars and the ticks of the spots it uses; loading
+  replaces only that day's routes.
+- **Help and release.** The date's ⓘ text describes the cards; 0.19.0 entry
+  in `docs/updates.js` and the six version places moved.
+- **Tests.** smoke: the strip, token, today, weekend, size and labels;
+  switching days; Start from; Clear on one day; the sheet and a share code
+  on one day; type buttons, rail and car-cell icons; picker groups; the
+  lift warning in box, row and map, clearing and returning; the ticks; a
+  schema 6 plan opened as 7 with no notice and nothing written. sync-ui: a
+  dated plan reaches the other PC with its token while each stays on its own
+  day, and no op carries an open day. presence-ui: marks go on another day
+  and come back. upgrade: plans before 7 open with routes under their date.
+
+**Test data.** `scripts/fixtures/dev-data.json` (made up) now has car types
+(car-07 pickup, car-12 car, car-16 and car-17 lift trucks on no route, the
+rest vans), explicit No lift trucks ticks (Spot 1–3), and two dated plans:
+Monday 21/12/2026 (the plan's own date, 15 routes) and Tuesday 22/12/2026
+(6 routes). It stays a schema 4 file so it doubles as an old plan; load it
+with Data → Import. The tests shift its dates to 2099 so they never pass.
+
+**Full gate**
+
+```
+npm test (versions, map, sync, sync-relay, sync-ui, presence-ui, smoke, breadify)
+  VERSIONS OK · map checks passed · sync checks passed · sync-relay checks passed
+  sync-ui checks passed · presence-ui checks passed
+  smoke: all checks passed (3 groups skipped: this browser crashes reading back a stored file handle)
+  breadify: all passed
+  2632 ok, 0 FAIL, exit 0
+npm run screens: no console errors, 4 warnings raised and asserted (exit 0)
+npm run upgrade -- <origin/main extracted>: upgrade check passed: 0.18.0 to 0.19.0 (71 ok, exit 0)
+```
+
+**Done differently, and why**
+
+- *Test it yourself* names EL 41203, which the fixture does not have: use
+  EL 41027 (route 1, Spot 1) or EL 41033 (route 2, Spot 2). Step 5's "move
+  it to Spot 4" clears the lift warning, but EL 41027 is also on route 12,
+  so its row keeps that other warning; EL 41033 clears fully.
+- Opening a day by hand (card, ‹ ›, Date box, Set to tomorrow) loads that
+  weekday's crew, as a typed date always did. Driver availability is
+  shared, so in a shared plan this reaches the other manager too.
+- Clear no longer moves the date to the next working day: it blanks the
+  open day and stays on it.
+- Empty means the nearest plan's route names (or the defaults'), with
+  nothing filled in, so the day gets its token at once.
+- After a Take, import or restore holding several days, a PC whose open day
+  has nothing opens the first planned day from today on (else the last
+  before), rather than an empty day.
+- A day-mode share code sets types and ticks only on cars and positions it
+  adds; an existing car or spot keeps its own.
+- A route with no day counts as on every day. Only an old cached store.js
+  beside the new app.js leaves one; without this a half-updated cache drew
+  no routes.
+- In a shared plan an older copy (0.16.0 checked) only reads and says Update
+  the app once this build writes to the room, as for any newer schema; the
+  0.19.0 note says so. sync-ui's 0.16.0 case was rewritten to that.
+- Backup checks in smoke and sync-ui accept the newest backup when it
+  already holds the plan as it was (a backup equal to the newest is not
+  taken twice), since the schema 7 move makes the Start of day backup equal.
+- upgrade scenario f expected 0.18.0 to lack driver tags and weekday
+  templates; those expectations now apply only to builds before them, and
+  the qr.js 404 is expected only when the old index.html names qr.js.
+
+**For review (saved data and sync):** `normalise` in `docs/store.js` (the
+6 → 7 move), `datedPlan` and the meta date deletion in `roomPatch`,
+`Sync.joinPreview`'s days, the presence `day` field, and share codes'
+`k`/`n` fields.
