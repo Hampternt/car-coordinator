@@ -6,6 +6,7 @@ What this repo's two apps are, at feature altitude. Implementation lives in
 State key: ✅ shipped · 🚧 in flight · 💭 considered
 
 ## In flight
+- 🚧 **Day cards, plan ahead, and car types** — a strip of day cards beside the date with a token on days that have a plan of their own; every date keeps its own day plan, synced through the shared plan; cars typed lift truck, van, pickup or car with icons; a lift truck at a No lift trucks spot (Spot 1–3 to start) warns. Replaces the 💭 Lift cars and Plan ahead lines below. `manifests/2026-12-19-day-cards-and-car-types.md`.
 - ✅ **The review round, released as 0.14.1** — all nine packs and everything since, on `main` with PR #17 (owner's go, 2026-10-01). The owner tested the update from the live 0.2.4 with their own data first; the combined review ran and its findings are fixed. `manifests/2026-09-28-review-round.md`.
 
 ## Day plan
