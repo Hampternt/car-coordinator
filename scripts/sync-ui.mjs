@@ -249,7 +249,7 @@ let created = null;   // { secret, plan }: the room the next sections join
   check('the relay holds the room under its id, and only the token\'s hash', !!stored && stored.hash === nodeCrypto.createHash('sha256').update(Buffer.from(k.token, 'base64url')).digest('hex'));
   const snap = stored && stored.snapshot && unseal(secret, 'snapshot', stored.snapshot.body);
   const onScreen = await p.page.evaluate(() => JSON.stringify(state));
-  check('its snapshot opens, with this key, to this plan', !!snap && snap.schema === 6 && JSON.stringify(snap.plan) === onScreen);
+  check('its snapshot opens, with this key, to this plan', !!snap && snap.schema === 7 && JSON.stringify(snap.plan) === onScreen);
   same('at seq 0', stored && stored.snapshot.seq, 0);
   same('the create frame carried the code', relay.sent('create', k.roomId).map((f) => f.createCode), ['test-create-code']);
   same('the invite link is this page plus #join=', await p.page.locator('#roomInvite').inputValue(), `${base}#join=${secret}`);
@@ -387,8 +387,8 @@ let pushed = null;   // { id, plan } for the Restore section
   const v = room.versions[room.versions.length - 1];
   const aPlan = await a.page.evaluate(() => JSON.stringify(state));
   const lab = unseal(secret, 'label', v.label);
-  check('the relay holds its name sealed as a label, with a fresh nonce', lab.schema === 6 && lab.name === 'Monday final' && /^[0-9a-f]{32}$/.test(lab.nonce) && Object.keys(lab).length === 3, JSON.stringify(lab));
-  check('and its plan sealed as a version, as it is on screen, with the label\'s name and nonce', JSON.stringify(unseal(secret, 'version', v.body)) === JSON.stringify({ schema: 6, plan: JSON.parse(aPlan), name: 'Monday final', nonce: lab.nonce }));
+  check('the relay holds its name sealed as a label, with a fresh nonce', lab.schema === 7 && lab.name === 'Monday final' && /^[0-9a-f]{32}$/.test(lab.nonce) && Object.keys(lab).length === 3, JSON.stringify(lab));
+  check('and its plan sealed as a version, as it is on screen, with the label\'s name and nonce', JSON.stringify(unseal(secret, 'version', v.body)) === JSON.stringify({ schema: 7, plan: JSON.parse(aPlan), name: 'Monday final', nonce: lab.nonce }));
   check('which a snapshot key does not open', (() => { try { unseal(secret, 'snapshot', v.body); return false; } catch { return true; } })());
   check('the room\'s snapshot is now the pushed plan, so a later Take gets it', JSON.stringify(unseal(secret, 'snapshot', room.snapshot.body).plan) === aPlan);
   check('the other browser sees it in its list, without a reload', await b.page.waitForFunction(() => [...document.querySelectorAll('#roomCard .room-v-name')].some((n) => n.textContent === 'Monday final'), null, { timeout: 5000 }).then(() => true, () => false));
@@ -477,10 +477,10 @@ let pushed = null;   // { id, plan } for the Restore section
 {
   const secret = newSecret();
   const k = keysOf(secret);
-  const newer = { ...created.plan, schemaVersion: 7, aFieldFromTheFuture: true };
+  const newer = { ...created.plan, schemaVersion: 8, aFieldFromTheFuture: true };
   const older = pushed.plan;
   relay.makeRoom(k.roomId, k.token, {
-    snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 7, plan: newer }) },
+    snapshot: { seq: 0, body: seal(secret, 'snapshot', { schema: 8, plan: newer }) },
     versions: [
       versionOf(secret, 'Old one', older),
       versionOf(secret, 'From the future', newer, 7),
@@ -630,7 +630,7 @@ const live = async (seed, secret) => {
   check('and saved there', await b.page.evaluate(() => JSON.parse(localStorage.getItem('carcoord:v1')).routes[2].driver === 'Live Lena'));
   const sent = ops();
   same('the relay holds it as one op: one field, with what it was', sent.map((o) => o.changes), [[{ op: 'set', kind: 'route', id: 'rt-03', field: 'driver', value: 'Live Lena', was }]]);
-  check('sealed with this build\'s schema and an id of its own', sent[0].schema === 6 && /^[0-9a-f]{16}$/.test(sent[0].oid));
+  check('sealed with this build\'s schema and an id of its own', sent[0].schema === 7 && /^[0-9a-f]{16}$/.test(sent[0].oid));
   check('nothing but ops was written for it', relay.sent('snapshot', k.roomId).length === 0 && relay.sent('version', k.roomId).length === 0);
   check('the sender\'s pending edit is confirmed by its ack', await a.page.waitForFunction(() => room.rep.queue.length === 0 && room.rep.seq === 1, null, { timeout: 3000 }).then(() => true, () => false));
 
@@ -669,6 +669,35 @@ const live = async (seed, secret) => {
   check('and three browsers end on one plan', await converged(a.page, j.page) && await converged(b.page, j.page));
   same('live: no console errors', [...a.errors, ...b.errors, ...j.errors], []);
   for (const x of [a, b, j]) await x.context.close();
+}
+
+// Dated plans (0.19.0): a day planned on one PC reaches the other, with its
+// token, and each PC stays on its own day; the open day is never sent.
+{
+  const { secret, ops } = liveRoom();
+  const a = await live(SEED, secret);
+  const b = await live(SEED, secret);
+  const day = (pg) => pg.evaluate(() => openDay);
+  check('both open on the plan\'s Monday', (await day(a.page)) === '2099-12-21' && (await day(b.page)) === '2099-12-21');
+  await a.page.fill('#date', '23/12/2099');
+  await a.page.waitForSelector('#startFrom');
+  await a.page.click('#startFrom [data-act="start-day"][data-from="day"]');
+  const reached = await b.page.waitForFunction(() => state.routes.filter((r) => r.date === '2099-12-23').length === 6, null, { timeout: 3000 }).then(() => true, () => false);
+  check('Wednesday planned on one PC reaches the other', reached);
+  check('and the other stays on its own day, its screen as it was', (await day(b.page)) === '2099-12-21' && (await b.page.locator('#tab-plan tbody tr[data-route]').count()) === 15);
+  await b.page.fill('#date', '24/12/2099');
+  check('where Wednesday\'s card carries its token', (await b.page.locator('#dayStrip [data-day="2099-12-23"] .day-token').count()) === 1);
+  await b.page.fill('#date', '21/12/2099');
+  // Both edit, each on a day of their own.
+  await routeBox(a.page, 0, 'driver').fill('Wednesday Wenche');
+  await routeBox(b.page, 0, 'driver').fill('Monday Mona');
+  check('both edits land on both PCs', await converged(a.page, b.page));
+  const both = JSON.parse(await planOf(a.page));
+  check('each on its own day', both.routes.find((r) => r.date === '2099-12-23').driver === 'Wednesday Wenche' && both.routes.find((r) => r.date === '2099-12-21').driver === 'Monday Mona');
+  check('and neither PC was moved to the other\'s day', (await day(a.page)) === '2099-12-23' && (await day(b.page)) === '2099-12-21');
+  check('no op carries an open day or a plan-wide date', ops().every((o) => o.changes.every((c) => !(c.kind === 'meta' && c.field === 'date'))), JSON.stringify(ops().map((o) => o.changes.map((c) => `${c.op}:${c.kind}:${c.field || ''}`))));
+  same('dated plans: no console errors', [...a.errors, ...b.errors], []);
+  for (const x of [a, b]) await x.context.close();
 }
 
 // Offline and reload: the room's plan as confirmed is kept beside the plan,
@@ -1330,7 +1359,7 @@ const removedFlag = (pg, id) => pg.evaluate((x) => (room ? room.flags.filter((f)
 {
   const { secret, k, ops } = liveRoom();
   const a = await live(SEED, secret);
-  const newer = { schema: 7, oid: 'f'.repeat(16), changes: [{ op: 'set', kind: 'route', id: 'rt-01', field: 'driver', value: 'From The Future' }] };
+  const newer = { schema: 8, oid: 'f'.repeat(16), changes: [{ op: 'set', kind: 'route', id: 'rt-01', field: 'driver', value: 'From The Future' }] };
   await a.page.evaluate((body) => room.conn.send({ type: 'op', body }), seal(secret, 'op', newer));
   const b = await profile({ items: inRoom(SEED, secret) });
   check('a room holding an op of a newer schema: Update the app', await pillSays(b.page, 'Update the app'), await pill(b.page).textContent().catch(() => 'no pill'));
@@ -1834,7 +1863,7 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
       // 2: a body with no name or nonce at all.
       { label: seal(secret, 'label', { schema: 6, name: 'Unbound' }), body: seal(secret, 'version', { schema: 6, plan: swapped }) },
       // 3: an envelope of this build's schema round a newer plan.
-      versionOf(secret, 'Newer inside', { ...swapped, schemaVersion: 7 }),
+      versionOf(secret, 'Newer inside', { ...swapped, schemaVersion: 8 }),
     ],
   });
   const p = await profile({ items: inRoom(SEED, secret) });
@@ -1869,7 +1898,7 @@ const opsAfter = (ops, seq) => ops().filter((o) => o.seq > seq);
   // A snapshot whose plan is newer than its envelope: the offer has no Take.
   const secret2 = newSecret();
   const k2 = keysOf(secret2);
-  relay.makeRoom(k2.roomId, k2.token, { snapshot: { seq: 0, body: seal(secret2, 'snapshot', { schema: 6, plan: { ...plan, schemaVersion: 7 } }) } });
+  relay.makeRoom(k2.roomId, k2.token, { snapshot: { seq: 0, body: seal(secret2, 'snapshot', { schema: 6, plan: { ...plan, schemaVersion: 8 } }) } });
   const j = await profile({ items: OTHER_SEED });
   const before = await kept(j.page);
   await openInvite(j.page, `#join=${secret2}`);

@@ -63,8 +63,8 @@ const differing = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys
   .filter((k) => JSON.stringify(sorted(a?.[k])) !== JSON.stringify(sorted(b?.[k])));
 
 // Both builds run on one clock, in Oslo: Tuesday 6 October 2026 at noon, when
-// the local and the UTC date agree. The dev fixture's 2026-09-28 has passed
-// by then, so this build moves it, in memory, to Wednesday the 7th.
+// the local and the UTC date agree. A plan dated before then has passed, and
+// this build opens the next working day, Wednesday the 7th, in memory.
 const CLOCK = '2026-10-06T12:00:00+02:00';
 const CLOCK_DAY = '2026-10-06';
 const NEXT_WORKING_DAY = '2026-10-07';
@@ -97,7 +97,16 @@ function asOpened(oldPlan, schema) {
   p.schemaVersion = schema;
   p.qrOnSheet = false;
   for (const l of p.labels || []) l.onSheet = l.onSheet === true;
-  if (passed(p.date)) p.date = NEXT_WORKING_DAY;
+  if (schema >= 7) {
+    // Schema 7: every route takes the plan's date (the day the old build had,
+    // never moved: the open day is this browser's, not the plan's), the
+    // plan-wide date goes, every car is a van, and Spot 1 to 3 start ticked.
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(p.date)) ? p.date : null;
+    for (const r of p.routes || []) if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date))) r.date = day;
+    delete p.date;
+    for (const c of p.cars || []) c.type = ['lift', 'van', 'pickup', 'car'].includes(c.type) ? c.type : 'van';
+    for (const x of p.positions || []) x.noLift = x.noLift === undefined ? /^spot[123]$/.test(String(x.name).replace(/\s+/g, '').toLowerCase()) : x.noLift === true;
+  } else if (passed(p.date)) p.date = NEXT_WORKING_DAY;
   if (schema >= 6 && !Array.isArray(p.driverTags)) {
     const worn = new Set((p.drivers || []).map((d) => d.labelId).filter(Boolean));
     p.driverTags = (p.labels || []).filter((l) => worn.has(l.id)).map((l) => ({ id: `moved:${l.id}`, name: l.name, color: l.color }));
@@ -256,7 +265,13 @@ async function expectKeptAndNoted(label, profile, before, extra = async () => {}
     note.count === 1 && note.last && JSON.stringify(note.heads) === JSON.stringify(want.full.map((v) => `What's new in ${v}:`))
     && (want.more ? note.more.startsWith(`And ${want.more} other update`) : !note.more), JSON.stringify(note));
   check(`${label}: the marker is set`, after['carcoord:pref:seenUpdate'] === NEW);
-  if (passed(JSON.parse(before['carcoord:v1']).date)) {
+  const oldDay = JSON.parse(before['carcoord:v1']).date;
+  if (read.schema >= 7 && /^\d{4}-\d{2}-\d{2}$/.test(String(oldDay))) {
+    const day = await now.page.evaluate(() => ({ open: openDay, token: !!document.querySelector(`#dayStrip [data-day="${openDay}"] .day-token`), dated: [...new Set(state.routes.map((r) => r.date))] }));
+    check(`${label}: every route is under the old plan's date, and that day ${passed(oldDay) ? 'is Kept-able, the next working day open' : 'opens, with its token'}`,
+      day.dated.join() === oldDay && (passed(oldDay) ? day.open === NEXT_WORKING_DAY : day.open === oldDay && day.token), JSON.stringify(day));
+  }
+  if (passed(oldDay)) {
     const order = await now.page.evaluate(() => {
       const all = [...document.querySelectorAll('#notices .notice')];
       return { keep: all.findIndex((n) => n.querySelector('[data-act="keep-date"]')), note: all.findIndex((n) => n.classList.contains('update')) };
@@ -485,6 +500,15 @@ const scenarios = {
       // It keeps every template, the weekday ones included, and drops the mark.
       delete want.weekdayTemplates;
       for (const d of want.drivers) { delete d.tagId; d.labelId = ''; }
+      // Nor dated routes, car types or the No lift trucks tick (schema 7):
+      // its routes lose their dates and the plan takes its own day, which with
+      // none saved is its next working day.
+      if (oldSchema < 7) {
+        for (const r of want.routes) delete r.date;
+        for (const c of want.cars) delete c.type;
+        for (const x of want.positions) delete x.noLift;
+        want.date = NEXT_WORKING_DAY;
+      }
       check(`${v} in an older build: one change later, only the change, the schema, the ticks, the driver tags and the weekday-templates mark differ`, sameData(oldSaved, want) && oldSaved.qrOnSheet === false, differing(oldSaved, want).join(', '));
       check(`${v} in an older build: the old build logged no console errors`, !old.errors.length, old.errors.join(' | '));
       await old.context.close();

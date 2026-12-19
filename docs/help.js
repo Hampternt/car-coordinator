@@ -11,7 +11,7 @@
 const HELP = {
   // ---------- Day plan ----------
   'plan-date': { title: 'The date',
-    text: 'The date printed at the top of the sheet, normally the next working day. Type it as dd/mm/yyyy, or pick it with the calendar button. The line under it says when it is not the next working day and offers Set to tomorrow; a passed date moved forward when the app opened can be put back with Keep.' },
+    text: 'The day being planned, printed at the top of the sheet. Every day keeps a plan of its own: click a card beside the date to open that day, or type a date as dd/mm/yyyy. A card with the token at its top already has routes; a day with none offers to start from its weekday template, the nearest plan, or empty route names. Which day is open is this PC\'s own; the other manager may be on another day. The line under the date says when it is not the next working day and offers Set to tomorrow; when a passed day is moved forward as the app opens, Keep puts it back, and its plan stays under its own date.' },
   'plan-warnings': { title: 'Routes to look at',
     text: 'A car on two routes, a spot taken twice in one round, or a car or spot with a status label on a route. Nothing is ever blocked, since sometimes it is meant, and none of this goes on the printed sheet.' },
   'plan-routes': { title: 'The routes',
